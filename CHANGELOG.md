@@ -41,7 +41,7 @@
 - Left and Right only change the row you are on.
 - The Home search finds rows deeper in the menu, and keeps your search when the menu refreshes.
 
-The last three are made by Lumice.
+The last three are made by [Lumice](https://github.com/Lumice) ([pull request 1](https://github.com/VYNEMenu/VYNE/pull/1)). Thank you!
 
 *Linux*
 - Port 1.0.5-pengvin.3 with all of the above except the Warp part, which is for Windows.

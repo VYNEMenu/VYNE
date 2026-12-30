@@ -79,7 +79,7 @@ These are the builds VYNE is tested on. The steps are in the [install guide](#in
 - Left and Right only change the row you are on.
 - The Home search finds rows deeper in the menu, and keeps your search when the menu refreshes.
 
-The last three are made by Lumice.
+The last three are made by [Lumice](https://github.com/Lumice) ([pull request 1](https://github.com/VYNEMenu/VYNE/pull/1)). Thank you!
 
 *Linux*
 - Port 1.0.5-pengvin.3 with all of the above except the Warp part, which is for Windows.
@@ -154,7 +154,7 @@ Open an [issue](https://github.com/VYNEMenu/VYNE/issues) with `start.log` and `s
 
 ## Credits and licence
 
-Made by Anh. The Linux port is made by Joshuu. VYNE uses parts of other people's open source work: see the [credits](LICENSES/CREDITS.txt) and their [licences](LICENSES).
+Made by Anh. The Linux port is made by Joshuu. The menu keeping its place, and the Home search opening every row, are made by [Lumice](https://github.com/Lumice). VYNE uses parts of other people's open source work: see the [credits](LICENSES/CREDITS.txt) and their [licences](LICENSES).
 
 Licence: [GPL-3.0](LICENSE).
 
