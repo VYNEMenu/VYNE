@@ -37,9 +37,14 @@
 - Remove in **My own cars** did nothing. It now takes the car away.
 - Pressing Enter twice to remove something moved the marker to the top of the list. It now stays on its row.
 - Mechanics and Pay 'n' Spray also take your car while you are wanted (see above).
+- The menu keeps its place when it refreshes. Before, removing a hotkey could leave you on the Remove button of the next one, and renaming a loadout could open another one.
+- Left and Right only change the row you are on.
+- The Home search finds rows deeper in the menu, and keeps your search when the menu refreshes.
+
+The last three are made by Lumice.
 
 *Linux*
-- Port 1.0.5-pengvin.2 with all of the above except the Warp part, which is for Windows.
+- Port 1.0.5-pengvin.3 with all of the above except the Warp part, which is for Windows.
 
 ## 1.0.4
 
