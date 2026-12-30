@@ -1249,7 +1249,6 @@ void ScriptMain(void*) {
         ap.Toggle("Glow", &g_ui.glow, changed).Hint("Soft glow around the menu and the selected row");
         ap.Toggle("Descriptions", &g_ui.descriptions, changed).Hint("A second line under each item");
         ap.Choice("Position", &g_ui.position, g_positionNames, changed).Hint("Which side of the screen");
-        m.Root().Submenu("Appearance", ap).Hint("Theme, opacity, glow and layout");
         t.RegisterRootEntry("Appearance", &ap, "Theme, opacity, glow and layout");
     };
     {
@@ -1290,12 +1289,13 @@ void ScriptMain(void*) {
             if (!built || usable != lastUsable || lastExperimental != t.settings.allowExperimental || t.listVersion != lastListVersion) {
                 lastListVersion = t.listVersion;
                 bool wasOpen = built && menu->IsOpen();
-                std::vector<int> path = built ? menu->Path() : std::vector<int>{};
+                const std::vector<ui::Menu::Mark> place = built ? menu->Place() : std::vector<ui::Menu::Mark>{};
                 menu = std::make_unique<ui::Menu>("VYNE");
                 t.BuildMenu(*menu);
                 addAppearance(*menu);
+                t.RebuildRoot(*menu);
                 menu->onNoHover = [&t] { t.PreviewRevert(); };
-                menu->RestorePath(path);
+                menu->RestorePlace(place);
                 menu->SetOpen(wasOpen);
                 if (usable != lastUsable) t.LogAvailability();
                 lastUsable = usable;

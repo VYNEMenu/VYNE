@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <functional>
 #include <memory>
@@ -510,6 +511,39 @@ public:
             else break;
         }
     }
+    // The rows that lead to where the player is. Unlike Path, it survives rows that come, go or get another name.
+    struct Mark { Item::Kind kind = Item::Button; std::string id, label; bool twin = false; int cursor = 0, top = 0; };
+    std::vector<Mark> Place() const {
+        std::vector<Mark> p;
+        for (const Frame& f : stack_) {
+            Mark m;
+            m.cursor = f.cursor, m.top = f.top;
+            const auto& items = f.page->Items();
+            if (f.cursor >= 0 && f.cursor < static_cast<int>(items.size())) {
+                const Item& it = items[static_cast<std::size_t>(f.cursor)];
+                m.kind = it.kind, m.id = it.id, m.label = it.label;
+                m.twin = Find(*f.page, m).second;
+            }
+            p.push_back(std::move(m));
+        }
+        return p;
+    }
+    // A submenu that is gone, or can't be told from another one, is not opened: its list is shown instead.
+    void RestorePlace(const std::vector<Mark>& p) {
+        stack_.resize(1);
+        for (std::size_t i = 0; i < p.size(); ++i) {
+            Frame& f = stack_.back();
+            const auto& items = f.page->Items();
+            if (items.empty()) break;
+            const auto [at, twin] = Find(*f.page, p[i]);
+            f.cursor = at >= 0 ? at : Settle(*f.page, std::clamp(p[i].cursor, 0, static_cast<int>(items.size()) - 1), +1);
+            f.top = p[i].top + (at >= 0 ? at - p[i].cursor : 0);
+            if (at < 0 || twin || p[i].twin || i + 1 == p.size()) break;
+            const Item& it = items[static_cast<std::size_t>(at)];
+            if (it.kind != Item::Submenu || !it.page) break;
+            stack_.push_back({it.page, 0});
+        }
+    }
     std::string Breadcrumb(const char* sep = "  /  ") const {
         std::string s;
         for (const Frame& f : stack_) s += (s.empty() ? "" : sep) + f.page->Title();
@@ -571,8 +605,7 @@ public:
         case Action::Left:
         case Action::Right: {
             const int dir = (a == Action::Right) ? +1 : -1;
-            if (it.kind == Item::Int || it.kind == Item::Float || it.kind == Item::Choice) { Adjust(it, dir); break; }
-            for (int k = 0; k < n; ++k) if (items[static_cast<std::size_t>(k)].kind == Item::Choice) { Adjust(items[static_cast<std::size_t>(k)], dir); break; }
+            if (it.kind == Item::Int || it.kind == Item::Float || it.kind == Item::Choice) Adjust(it, dir);
             break;
         }
         case Action::Select: Activate(it); break;
@@ -821,6 +854,17 @@ private:
             if (items[static_cast<std::size_t>(j)].Selectable()) return j;
         }
         return i;
+    }
+    // The marked row (-1: gone) and whether others look the same; then it is the one nearest to its old number.
+    static std::pair<int, bool> Find(const Page& p, const Mark& m) {
+        const auto& items = p.Items();
+        int at = -1, n = 0;
+        for (int i = 0; i < static_cast<int>(items.size()); ++i) {
+            const Item& it = items[static_cast<std::size_t>(i)];
+            if (it.kind != m.kind || it.id != m.id || (m.id.empty() && it.label != m.label)) continue;
+            if (!n++ || std::abs(i - m.cursor) < std::abs(at - m.cursor)) at = i;
+        }
+        return {at, n > 1};
     }
 
     void Tab(int dir) {

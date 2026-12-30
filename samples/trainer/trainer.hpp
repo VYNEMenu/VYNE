@@ -4184,8 +4184,6 @@ public:
             rootEntries_.push_back({kTitles[static_cast<int>(h)], pages[static_cast<int>(h)], kHints[static_cast<int>(h)]});
         Page& svRoot = menu.AddPage("SAVE & LOAD");
         rootEntries_.push_back({"Settings", &set, "Hotkeys, save and load, turn everything off"});
-        rootFilter_.clear();
-        RebuildRoot(menu);
         findLabels_.clear(), findIds_.clear();
         for (int c = 0; c < static_cast<int>(Category::Count); ++c) {
             const char* section = "";
@@ -4204,6 +4202,7 @@ public:
                 findLabels_.push_back(f.label + "   [" + CategoryName(f.cat) + (f.id == "tp.waypoint" || f.id == "time.scale" ? "]" : " > search only]"));
                 findIds_.push_back(f.id);
             }
+        RebuildRoot(menu);
         Page& light = menu.AddPage("LIGHTING INFO");
         light.Button("Write lighting report  (F9)", [this] { WriteLightingReport(); })
             .Hint("Saves a report to %LOCALAPPDATA%\\victory\\captures; F9 also saves the picture")
@@ -19660,7 +19659,7 @@ public:
             for (std::size_t i = 0; i < findLabels_.size() && shown < 60; ++i) {
                 if (Lower(findLabels_[i]).find(rootFilter_) == std::string::npos) continue;
                 const std::string id = findIds_[i];
-                menu.Root().Button(findLabels_[i], [this, id] { jumpTo_ = id; rootFilter_.clear(); rootSearchActive_ = false; inlineDirty_ = true; }).Id(id);
+                menu.Root().Button(findLabels_[i], [this, id] { jumpTo_ = id; }).Id(id);
                 ++shown;
             }
             if (shown == 0) menu.Root().Button("No mods match that", [] {}).Dim();
@@ -20375,38 +20374,46 @@ public:
         return "toggle / run";
     }
     void StartFind() { SearchStart("@find"); }
-    bool TakeJump(shvi::ui::Menu& menu) {
-        if (jumpTo_.empty()) return false;
-        const std::string id = jumpTo_;
-        jumpTo_.clear();
-        Feature* f = Find(id.c_str());
-        if (!f) return false;
-        const auto& root = menu.Root().Items();
-        for (int r = 0; r < static_cast<int>(root.size()); ++r) {
-            const auto& ri = root[static_cast<std::size_t>(r)];
-            if (ri.kind != shvi::ui::Item::Submenu || !ri.page || ri.page->Title() != CategoryName(f->cat)) continue;
-            const auto& items = ri.page->Items();
-            for (int k = 0; k < static_cast<int>(items.size()); ++k)
-            {
-                const auto& it = items[static_cast<std::size_t>(k)];
-                if (it.kind == shvi::ui::Item::Submenu && it.page) {
-                    const auto& in = it.page->Items();
-                    for (int j = 0; j < static_cast<int>(in.size()); ++j)
-                        if (in[static_cast<std::size_t>(j)].kind != shvi::ui::Item::Section && in[static_cast<std::size_t>(j)].label == f->label) {
-                            menu.RestorePath({r, k, j});
-                            menu.SetOpen(true);
-                            return true;
-                        }
-                    continue;
-                }
-                if (it.kind != shvi::ui::Item::Section && it.label == f->label) {
-                    menu.RestorePath({r, k});
-                    menu.SetOpen(true);
-                    return true;
+    // The numbers of the rows that lead to a feature, its own category first. Empty: it has no row.
+    std::vector<int> RowPath(const Feature& f) const {
+        using shvi::ui::Item;
+        using shvi::ui::Page;
+        // These three stand for a page with a search on top, not for a row.
+        const Page* const list = f.id == "spawn.vsearch" ? vsPage_ : f.id == "weapon.equipsearch" ? lp_[LP_GUN].page : f.id == "item.search" ? lp_[LP_ITEM].page : nullptr;
+        for (const bool own : {true, false}) {
+            std::deque<std::pair<const Page*, std::vector<int>>> todo;
+            for (std::size_t r = 0; r < rootEntries_.size(); ++r)
+                if ((rootEntries_[r].page->Title() == CategoryName(f.cat)) == own) todo.push_back({rootEntries_[r].page, {static_cast<int>(r) + 1}});
+            std::unordered_set<const Page*> seen;
+            for (; !todo.empty(); todo.pop_front()) {
+                const auto& [page, path] = todo.front();
+                if (!seen.insert(page).second) continue;
+                if (page == list) { std::vector<int> to = path; to.push_back(0); return to; }
+                const auto& items = page->Items();
+                for (std::size_t k = 0; k < items.size(); ++k) {
+                    std::vector<int> to = path;
+                    to.push_back(static_cast<int>(k));
+                    if (items[k].kind == Item::Submenu && items[k].page) todo.push_back({items[k].page, std::move(to)});
+                    else if (items[k].id == f.id) return to;
                 }
             }
         }
-        return false;
+        return {};
+    }
+    bool TakeJump(shvi::ui::Menu& menu) {
+        if (jumpTo_.empty()) return false;
+        const Feature* f = Find(jumpTo_.c_str());
+        jumpTo_.clear();
+        if (!f) return false;
+        const std::vector<int> path = RowPath(*f);
+        if (path.empty()) {
+            flash_ = "NO ROW IN THE MENU FOR THIS, USE THE QUICK BAR: " + SvUp(f->label), flashUntil_ = GetTickCount64() + 4000;
+            return false;
+        }
+        if (rootSearchActive_) rootFilter_.clear(), rootSearchActive_ = false, RebuildRoot(menu);
+        menu.RestorePath(path);
+        menu.SetOpen(true);
+        return true;
     }
     std::vector<std::string> SearchResults() {
         std::vector<std::string> r;
