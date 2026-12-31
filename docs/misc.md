@@ -66,7 +66,7 @@
 - **ESP: range**: in metres (10 to 300)
 - **ESP: most name cards**: 1 to 120
 
-VYNE draws the Focus vision glow, the cracks in the ground, the portals, the orbital beam and the tornado itself, so they do not need a special build on Windows. The first time takes a few seconds. This is new and not yet tried in the game on every build: tell us if something looks wrong on yours. On **Linux** (PengVIn) they cannot be drawn yet.
+VYNE draws the Focus vision glow, the cracks in the ground, the portals, the orbital beam and the tornado itself, so they do not need a special build on Windows. The first time takes a few seconds. This is new and not yet tried in the game on every build: tell us if something looks wrong on yours. On **Linux** (PengVIn) VYNE draws them too, with a graphics card that has Vulkan 1.3; that is tested outside the game only.
 
 ## Screen and sound
 

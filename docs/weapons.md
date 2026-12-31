@@ -76,7 +76,7 @@ Edits the gun in your hands. The tabs are the parts that fit that gun, such as b
 - **Put the orange portal where you look**
 - **Remove both portals**
 
-VYNE draws the Focus vision glow, the cracks in the ground, the portals, the orbital beam and the tornado itself, so they do not need a special build on Windows. The first time takes a few seconds. This is new and not yet tried in the game on every build: tell us if something looks wrong on yours. On **Linux** (PengVIn) they cannot be drawn yet.
+VYNE draws the Focus vision glow, the cracks in the ground, the portals, the orbital beam and the tornado itself, so they do not need a special build on Windows. The first time takes a few seconds. This is new and not yet tried in the game on every build: tell us if something looks wrong on yours. On **Linux** (PengVIn) VYNE draws them too, with a graphics card that has Vulkan 1.3; that is tested outside the game only.
 
 ## Saved loadouts
 

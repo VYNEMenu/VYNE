@@ -75,6 +75,10 @@ With two of these on, one press does both. Change the key in one of them.
 - **Insert:** VISE and Real Florida Overhaul
 - **Home:** Variable Weather, x3gps, Aviator and FP Seat Height
 
+## Drawn effects
+
+The glow of Focus vision, the cracks, the portals, the beam and the funnel of the tornado are drawn on your graphics card and laid over the game by PengVIn, with any upscaler. This needs Vulkan 1.3, which PengVIn's own drivers have. Without it they stay off and the rest of VYNE works. `.pengvin/logs/vyne.log` says which: look for `world effects`. They are tested outside the game only, so tell us if something looks wrong.
+
 ## Not in this port
 
 These need Windows or an online service. Their rows are still in the menu and do nothing, or say so:
@@ -83,8 +87,6 @@ These need Windows or an online service. Their rows are still in the menu and do
 - the in-menu web browser and TV
 - everything that needs the title's save folder, which PengVIn does not show to mods: starting, replaying or skipping missions from the list, skipping the mission you are in from there, "Skip the story up to...", chapters, kept saves, "Own every clothing item for good", and starting an encounter by force. They change nothing in your story; most say that the saves could not be copied or found. An encounter then only starts if the title itself starts it.
 - other mods on the Addons page: PengVIn has its own mod list. Your own scripts work, but the button that opens their folder does not. They go in `scripts` in VYNE's data folder (`.pengvin/data/vyne/`)
-- the arrows on the road to your waypoint
-- the glow of Focus vision, the cracks of Earthquake and Orbital strike, the beam, the funnel of the tornado and the look of the portals: on Windows VYNE draws them with Direct3D, which PengVIn does not have. The portals, the earthquake, the strike and the tornado themselves work
 - pasting from the clipboard, and graphics card temperatures
 - "Take pictures of the menu", the `pictures` command and the lighting report (F9)
 - the menu's own fonts: text is in PengVIn's font, and letters it does not have (Cyrillic, Chinese) show as `?`

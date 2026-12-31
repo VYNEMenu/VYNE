@@ -38,11 +38,11 @@
 - Superman fly, vehicle convoy, the Trains page, saved position slots (use Saved locations), explosive and fire bullets, tranquilizer rounds, weapon look and dirt, and the Weapon editor page. The Gun Editor stays.
 
 *Good to know*
-- VYNE draws the Focus vision glow, the cracks in the ground, the portals, the orbital beam and the tornado itself, so they do not need a special build on Windows. The first time takes a few seconds. This is new and not yet tried in the game on every build: tell us if something looks wrong on yours. On **Linux** (PengVIn) they cannot be drawn yet.
+- VYNE draws the Focus vision glow, the cracks in the ground, the portals, the orbital beam and the tornado itself, so they do not need a special build on Windows. The first time takes a few seconds. This is new and not yet tried in the game on every build: tell us if something looks wrong on yours.
 - Many of the new features have not been tried on every build. Tell us in the [issues](https://github.com/VYNEMenu/VYNE/issues) what does not work.
 
 *Linux*
-- Port 1.0.6-pengvin.1 with all of the above except the arrows on the road and the drawn effects (glow, cracks, look of the portals, beam and funnel). It is tested outside the game only.
+- Port 1.0.6-pengvin.1 with all of the above, the arrows on the road and the drawn effects (glow, cracks, portals, beam and tornado) included. The effects need a graphics card with Vulkan 1.3. It is tested outside the game only.
 
 ## 1.0.5
 

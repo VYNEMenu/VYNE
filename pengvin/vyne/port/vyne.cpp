@@ -408,6 +408,7 @@ int Load(void *) {
     }
     // On Windows it starts with the library, before any check.
     budget::Start();
+    vyne_world_start();
     SHVI_LOG("ready: the menu starts after %d offline ticks", OnlineGuard::kArmTicks);
     return 1;
 }
@@ -415,6 +416,7 @@ int Load(void *) {
 void Unload(void *) {
     if (g)
         g->profile->RemoveTick();
+    vyne_world_stop();
     vyStop(true);
 }
 }  // namespace
@@ -441,6 +443,7 @@ static std::uint64_t g_waitsBefore = 0;
 static int g_lockBefore = 0;
 // Online: again in each frame until no thread is left inside code VYNE changed.
 static bool StopOnline() {
+    vyne_world_stop();
     if (!vyStop())
         return false;
     SHVI_LOG("online: VYNE's hooks are off and its code patches are done with, until a restart");

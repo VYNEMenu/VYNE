@@ -98,7 +98,7 @@
 - **Earthquake**, its strength (1 to 10) and how long it lasts (5 to 60 seconds)
 - **Orbital strike where you look**
 
-VYNE draws the Focus vision glow, the cracks in the ground, the portals, the orbital beam and the tornado itself, so they do not need a special build on Windows. The first time takes a few seconds. This is new and not yet tried in the game on every build: tell us if something looks wrong on yours. On **Linux** (PengVIn) they cannot be drawn yet.
+VYNE draws the Focus vision glow, the cracks in the ground, the portals, the orbital beam and the tornado itself, so they do not need a special build on Windows. The first time takes a few seconds. This is new and not yet tried in the game on every build: tell us if something looks wrong on yours. On **Linux** (PengVIn) VYNE draws them too, with a graphics card that has Vulkan 1.3; that is tested outside the game only.
 
 ## Bank vaults
 

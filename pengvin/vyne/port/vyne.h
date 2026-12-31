@@ -1,7 +1,7 @@
 #pragma once
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The port's own seams: port/vyne.cpp (the ScriptHook VI host), port/overlay.cpp,
-// port/weapons_anywhere.cpp, port/port.patch and src/host.rs.
+// port/worldfx.cpp, port/weapons_anywhere.cpp, port/port.patch and src/host.rs.
 #include <cstddef>
 #include <cstdint>
 
@@ -37,6 +37,13 @@ void vyne_tick_end();
 bool vyne_wants_extra_ticks();
 void vyne_key(std::uint32_t vk, bool down);
 void vyne_overlay(const void *surface);
+// port/worldfx.cpp: the drawn effects. vyne_world is `shvi_world` of the Windows core; `there` says
+// whether this computer can draw them, `kept` whether the picture that hides a portal's look has come.
+std::uint32_t vyne_world(const void *look);
+bool vyne_world_there();
+bool vyne_world_kept();
+void vyne_world_start();
+void vyne_world_stop();
 // Rust: VYNE's text with only the letters PengVIn's font has (src/text.rs).
 std::size_t vhshim_fold_text(const char *utf8, std::size_t len, char *out, std::size_t cap);
 }

@@ -12,7 +12,7 @@ use std::{
 
 /// What the port uses of ScriptHook VI's core. PengVIn does the rest: the loader, the window
 /// hook and the Direct3D overlay.
-const CORE: [&str; 9] = [
+const CORE: [&str; 10] = [
     "crossmap",
     "denylist",
     "invoker",
@@ -22,6 +22,7 @@ const CORE: [&str; 9] = [
     "pattern",
     "pe",
     "probes",
+    "worldfx_shapes",
 ];
 
 /// The folders of the repository the port is built from.

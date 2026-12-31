@@ -1,3 +1,61 @@
+--- a/samples/trainer/routearrows/icons.inc
++++ b/samples/trainer/routearrows/icons.inc
+@@ -166,7 +166,7 @@
+ int iconCreate(const IconDesc& d) {
+     if (g_iconBroken) return -1;
+     g_iconIn = true;
+-    const int slot = reinterpret_cast<int (WINAPI*)(const IconDesc*)>(g_base + kIconCreateRva)(&d);
++    const int slot = reinterpret_cast<int (__fastcall*)(const IconDesc*)>(g_base + kIconCreateRva)(&d);
+     g_iconIn = false;
+     return slot;
+ }
+@@ -174,7 +174,7 @@
+ void iconNumber(int slot, float n) {
+     if (!iconCallable(slot)) return;
+     g_iconIn = true;
+-    reinterpret_cast<void (WINAPI*)(int, float, int)>(g_base + kIconNumberRva)(slot, n, 0);
++    reinterpret_cast<void (__fastcall*)(int, float, int)>(g_base + kIconNumberRva)(slot, n, 0);
+     g_iconIn = false;
+ }
+ 
+@@ -182,7 +182,7 @@
+     if (!iconCallable(slot)) return;
+     const IconStates list{1, 1, &state, 0};
+     g_iconIn = true;
+-    reinterpret_cast<void (WINAPI*)(int, const IconStates*)>(g_base + kIconStateRva)(slot, &list);
++    reinterpret_cast<void (__fastcall*)(int, const IconStates*)>(g_base + kIconStateRva)(slot, &list);
+     g_iconIn = false;
+ }
+ 
+@@ -190,7 +190,7 @@
+ void iconRemove(int slot) {
+     if (!iconCallable(slot)) return;
+     g_iconIn = true;
+-    reinterpret_cast<void (WINAPI*)(int, uint8_t, uint32_t, uint8_t)>(g_base + kIconRemoveRva)(slot, 0, 0, 1);
++    reinterpret_cast<void (__fastcall*)(int, uint8_t, uint32_t, uint8_t)>(g_base + kIconRemoveRva)(slot, 0, 0, 1);
+     g_iconIn = false;
+ }
+ 
+@@ -198,7 +198,7 @@
+ void iconFade(int slot, float share) {
+     if (!iconCallable(slot)) return;
+     g_iconIn = true;
+-    reinterpret_cast<void (WINAPI*)(int, float)>(g_base + kIconFadeRva)(slot, share);
++    reinterpret_cast<void (__fastcall*)(int, float)>(g_base + kIconFadeRva)(slot, share);
+     g_iconIn = false;
+ }
+ 
+--- a/samples/trainer/routearrows/line_height.h
++++ b/samples/trainer/routearrows/line_height.h
+@@ -25,7 +25,7 @@
+ namespace line {
+ 
+ // Tells the highest ground at or under the height `top`, and how much it rises a metre east and north. False: none was found
+-using GroundPort = bool (__fastcall*)(double x, double y, double top, double* z, double* gx, double* gy);
++using GroundPort = bool (*)(double x, double y, double top, double* z, double* gx, double* gy);
+ 
+ constexpr int kProbesMost = planted(kNoProbeCap) ? 800 : 8;   // in a tick, all arrows together
+ constexpr double kAbove = 2.0, kWithin = 3.0;                 // m: a probe starts so far over the route; what it finds counts so near the
 --- a/samples/trainer/trainer.hpp
 +++ b/samples/trainer/trainer.hpp
 @@ -8,6 +8,7 @@
@@ -2318,32 +2376,6 @@
              for (std::string l; std::getline(in, l);) {
                  const auto a = l.find('|'), b = l.rfind('|');
                  if (a != std::string::npos && b > a) src.push_back(keep / l.substr(0, a) / l.substr(a + 1, b - a - 1) / l.substr(b + 1));
---- a/samples/trainer/trainer_routearrows.cpp
-+++ b/samples/trainer/trainer_routearrows.cpp
-@@ -2,6 +2,18 @@
- #define WIN32_LEAN_AND_MEAN
- #define ROUTE_VYNE 1
- #include "trainer_routearrows.h"
-+#ifdef VYNE_PENGVIN
-+// Not in this port: Route Arrows writes the title's own icon tables, which was never tried here.
-+#include <cstdio>
-+#include <iterator>
-+namespace routearrows {
-+const char* const kColours[] = {"Route Blue", "White", "Yellow", "Orange", "Red", "Pink", "Purple", "Blue", "Green", "Race Pink"};
-+const int kColourCount = static_cast<int>(std::size(kColours));
-+const float kSizeOwn = 2.0f, kSizeLeast = 1.0f, kSizeMost = 5.0f;
-+void Tick(void*, const Look&) {}
-+void State(char* out, unsigned cap) { std::snprintf(out, cap, "not in the Linux version"); }
-+}
-+#else
- #include "routearrows/nativecaller.h"
- static void* g_vyneBase = nullptr;
- void* getGameBase() { return g_vyneBase; }
-@@ -18,3 +30,4 @@
- void Tick(void* base, const Look& k) { g_vyneBase = base; if (base) hostTick(k); }
- void State(char* out, unsigned cap) { if (g_begun && !g_off) stateText(out, cap); else std::snprintf(out, cap, "off"); }
- }
-+#endif
 --- a/samples/trainer/trainer_saves.inc
 +++ b/samples/trainer/trainer_saves.inc
 @@ -304,7 +304,7 @@
@@ -3288,6 +3320,17 @@
      wardhook::makeupPart = &IsMakeupPart, wardhook::makeupPicked = &MakeupPicked;
      wardhook::shopEquipped = &ShopEquippedAs, wardhook::shopBought = &ShopBought;
      std::snprintf(wb, sizeof(wb), "trainer: Jason makeup hooks: insert %d fit %d fit2 %d", m1, m2, m3);
+--- a/samples/trainer/trainer_wave08b.inc
++++ b/samples/trainer/trainer_wave08b.inc
+@@ -115,7 +115,7 @@
+     if (!both || !W8Here() || leoCam_ > 0 || fc_.on || StudioOn()) { PoEyeEnd(now); return; }
+     FcSteady();
+     ++poEye_.tick;
+-    if (poEye_.stage == 1 && poEye_.tick < 4) return;
++    if (poEye_.stage == 1 && (poEye_.tick < 4 || (poEye_.tick < 40 && !vyne_world_kept()))) return;  // the picture that hides the look comes later here
+     if (poEye_.stage == 1 || poEye_.tick >= 11) {
+         const int k = poEye_.stage == 1 ? 0 : poEye_.stage - 1;
+         if (poEye_.stage > 1) poEye_.seen[poEye_.stage - 2] = po_[poEye_.stage - 2].number;
 --- a/samples/trainer/trainer_web.cpp
 +++ b/samples/trainer/trainer_web.cpp
 @@ -1,171 +1,8 @@
@@ -3466,6 +3509,19 @@
 -    CoUninitialize();
 -}
 -}
+--- a/samples/trainer/trainer_worldown.inc
++++ b/samples/trainer/trainer_worldown.inc
+@@ -4,8 +4,8 @@
+ };
+ using WorldOwnFn = std::uint32_t (__fastcall*)(const WorldOwnLook*);
+ static WorldOwnFn WorldOwn() {
+-    static const WorldOwnFn fn = [] { const HMODULE m = GetModuleHandleW(L"shvi_core.dll"); return reinterpret_cast<WorldOwnFn>(m ? GetProcAddress(m, "shvi_world") : nullptr); }();
+-    return fn;
++    // port/worldfx.cpp. Asked anew each time: it may find no card, or stop.
++    return vyne_world_there() ? reinterpret_cast<WorldOwnFn>(&vyne_world) : nullptr;
+ }
+ struct WoCam { bool there = false; Vec3 right{}, up{}, ahead{}; float sx = 1, sy = 1; } woCam_;
+ static bool WoSpot(const Vec3& p, float* x, float* y) {
 --- a/sdk/include/shvi/platform.h
 +++ b/sdk/include/shvi/platform.h
 @@ -24,10 +24,15 @@

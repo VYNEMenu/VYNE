@@ -15,6 +15,7 @@
 //! - [`image`]: PNG and JPEG pictures.
 //! - [`text`]: text for PengVIn's HUD font.
 //! - [`wide`]: Win32's UTF-8 / UTF-16 (here UTF-32) conversions.
+//! - [`worldfx`]: draws the effects on a Vulkan device of its own.
 //! - [`near`]: memory within `rel32` reach of the title image.
 pub mod api;
 pub mod fibers;
@@ -28,6 +29,7 @@ pub mod pad;
 pub mod shipped;
 pub mod text;
 pub mod wide;
+pub mod worldfx;
 
 // The C++ half calls these by name, so they carry `no_mangle`, and a cdylib would export
 // them all. Hidden, they still bind inside the library and leave `pengvin_mod_entry` the only
@@ -42,6 +44,7 @@ std::arch::global_asm!(
     ".hidden pv_near_code, pv_near_free, pv_near_seal_rx, pv_pad_family, pv_patch_paused",
     ".hidden pv_listen_wheel, pv_persistent, pv_script_program, pv_startup, pv_take_wheel, pv_tls_block",
     ".hidden pv_uppercase, scriptRegister, scriptUnregister, setHookKey, showNotification",
+    ".hidden vyfx_close, vyfx_draw, vyfx_memory, vyfx_open, vyfx_probe, vyfx_rest, vyfx_wait",
     ".hidden vhshim_attach, vhshim_data_dir, vhshim_image, vhshim_in_script, vhshim_in_view",
     ".hidden vhshim_stopping, vhshim_title_dir, vhshim_utf8_to_wide, vhshim_wait, vhshim_wide_to_utf8",
     ".hidden vhshim_window_size, vhshim_fold_text, vyne_decode_image, vyne_free_image",

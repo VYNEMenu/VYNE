@@ -99,8 +99,6 @@ The rows at the bottom of the Vehicle page:
 - **Arrows: size**: 1 to 5
 - **Arrows: see-through**: 0 to 80 percent
 
-Not in the Linux version.
-
 ## Driving: Cameras
 
 - **Driving camera**: the game's own, Low chase, Far chase, Chopper, Drone, From above, Bonnet, Wheel, Looking back, Side, Scooter

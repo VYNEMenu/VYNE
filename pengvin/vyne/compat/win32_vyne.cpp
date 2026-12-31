@@ -273,6 +273,15 @@ void GetLocalTime(SYSTEMTIME *t) {
           WORD(l.tm_hour),        WORD(l.tm_min),     WORD(l.tm_sec),  WORD(now.tv_nsec / 1000000)};
 }
 
+void GetSystemTime(SYSTEMTIME *t) {
+    timespec now{};
+    clock_gettime(CLOCK_REALTIME, &now);
+    std::tm l{};
+    gmtime_r(&now.tv_sec, &l);
+    *t = {WORD(l.tm_year + 1900), WORD(l.tm_mon + 1), WORD(l.tm_wday), WORD(l.tm_mday),
+          WORD(l.tm_hour),        WORD(l.tm_min),     WORD(l.tm_sec),  WORD(now.tv_nsec / 1000000)};
+}
+
 SHORT GetAsyncKeyState(int vk) {
     const pengvin_host_api_t *h = vyneHost();
     if (!h || vk <= 0 || vk > 255 || !h->input.window_focused())

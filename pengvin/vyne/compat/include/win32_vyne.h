@@ -179,6 +179,7 @@ BOOL SetFilePointerEx(HANDLE, LARGE_INTEGER, LARGE_INTEGER *, DWORD);
 BOOL GetFileSizeEx(HANDLE, LARGE_INTEGER *);
 BOOL CloseHandle(HANDLE);
 void GetLocalTime(SYSTEMTIME *);
+void GetSystemTime(SYSTEMTIME *);
 SHORT GetAsyncKeyState(int);
 SHORT GetKeyState(int);
 BOOL GetCursorPos(POINT *);
