@@ -89,13 +89,24 @@ void PortalPut(int which) {
     const Vec3 cam = A::GET_GAMEPLAY_CAM_COORD(), d = AimDir();
     Vec3 a{}, n{};
     if (!W8Surface(cam, d, &a, &n)) { WswSay("PORTAL: NOTHING THERE TO PUT IT ON", 2000); return; }
+    ObSettle(cam, 0.5f, &a, &n);
     WorldNeeds();
     Portal& p = po_[which & 1];
     p.on = true, p.n = n, p.number = ++poCount_ % 60000 + 1, p.from = GetTickCount64();
     p.r = std::fabs(n.z) > 0.8f ? W8Norm(W8Cross(d, n), V(1, 0, 0)) : W8Norm(W8Cross(V(0, 0, 1), n), V(1, 0, 0));
     p.u = W8Norm(W8Cross(n, p.r), V(0, 0, 1));
     p.at = Add(a, Mul(n, 0.06f));
-    if (std::fabs(n.z) < 0.8f) { float z = 0; if (VgGround(p.at.x + n.x * 0.5f, p.at.y + n.y * 0.5f, p.at.z + 0.3f, &z) && p.at.z - z < 1.27f) p.at.z = z + 1.27f; }
+    // Beside another wall it moves over, so that the wall does not cut it off.
+    if (std::fabs(n.z) < 0.8f && exists_("START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE") && exists_("GET_SHAPE_TEST_RESULT")) {
+        constexpr float kRoom = 1.1f;
+        const auto room = [&](float side) {
+            const Vec3 from = Add(a, Mul(n, 0.15f)); Vec3 h{}, hn{}; Ref what{};
+            return FtLook(from, Add(from, Mul(p.r, side * kRoom)), ctx_.ped, &h, &hn, &what) && !Valid(what) ? std::min(W8Len(W8Sub(h, from)), kRoom) : kRoom;
+        };
+        const float right = room(1.0f), left = room(-1.0f);
+        if (right < kRoom || left < kRoom) p.at = Add(p.at, Mul(p.r, right < kRoom && left < kRoom ? (right - left) * 0.5f : right - left));
+    }
+    if (std::fabs(n.z) < 0.8f) { float z = 0; if (VgGround(p.at.x + n.x * 0.5f, p.at.y + n.y * 0.5f, p.at.z + 0.3f, &z) && p.at.z - z < 1.36f) p.at.z = z + 1.36f; }
     poNext_ = (which & 1) ^ 1;
 }
 void PoEyeEnd(std::uint64_t now) {

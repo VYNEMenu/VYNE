@@ -1,7 +1,7 @@
 //! Draws VYNE's effects (glow, cracks, portals, beam, funnel) on a small Vulkan device of the port's own and hands
 //! the picture back in memory. `port/worldfx.cpp` decides what to draw and when, and gives the pictures to PengVIn.
 //!
-//! The title's own device is never touched. Everything here returns an error instead of stopping the title: without a
+//! `worldfx_frame.rs` uses the same renderer on the title's own device, to draw in its frame. Everything here returns an error instead of stopping the title: without a
 //! Vulkan 1.3 card the effects stay off. One thread may prepare and submit while another waits for finished pictures.
 use std::ffi::{CStr, c_void};
 use std::io::Cursor;
@@ -33,6 +33,10 @@ const FOUR: vk::SampleCountFlags = vk::SampleCountFlags::TYPE_4;
 const ONE: vk::SampleCountFlags = vk::SampleCountFlags::TYPE_1;
 const READ: vk::ImageLayout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
 
+/// Pictures the title's card can be behind, when they are drawn in the title's own frame.
+pub(crate) const FRAMES: usize = 6;
+const SETS: usize = 6;
+
 /// What to draw: as `FxJob` in `port/worldfx.cpp`.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -44,6 +48,8 @@ pub struct Job {
     pub storm: u32,
     /// Which small pictures the slot's memory has anew: 1 the title's, 2 and 4 what is seen out of a portal.
     pub fresh: u32,
+    /// In the title's frame: how far from the camera its picture starts, in metres. Its depth is counted from there.
+    pub near: f32,
 }
 
 struct Image {
@@ -69,7 +75,7 @@ struct Slot {
     fence: vk::Fence,
     up: Buffer,
     back: Buffer,
-    sets: [vk::DescriptorSet; 5],
+    sets: [vk::DescriptorSet; SETS],
 }
 
 /// What depends on the picture's size.
@@ -92,12 +98,30 @@ enum Program {
     Blur,
     Storm,
     Main,
+    // In the title's own frame only.
+    Near,
+    Small,
+    Blend,
+}
+const PROGRAMS: usize = 9;
+
+/// What only drawing in the title's own frame needs, by the picture's size.
+struct Own {
+    frame: Image,
+    mix: Image,
+    depth: Buffer,
+}
+
+enum Retired {
+    Pictures(Box<Sized>, Box<Own>),
+    Buffer(Buffer),
 }
 
 pub struct Renderer {
     device: ash::Device,
-    instance: ash::Instance,
-    _entry: ash::Entry,
+    /// None: the device is the title's.
+    instance: Option<ash::Instance>,
+    _entry: Option<ash::Entry>,
     memory: vk::PhysicalDeviceMemoryProperties,
     queue: vk::Queue,
     pool: vk::CommandPool,
@@ -105,13 +129,18 @@ pub struct Renderer {
     layout: vk::PipelineLayout,
     descriptors: vk::DescriptorPool,
     samplers: [vk::Sampler; 2],
-    pipelines: [vk::Pipeline; 6],
-    slots: [Slot; SLOTS],
+    pipelines: [vk::Pipeline; PROGRAMS],
+    slots: Vec<Slot>,
     cracks: Image,
     noise: Image,
     scene: Image,
     views: [Image; 2],
     sized: Option<Sized>,
+    own: Option<Own>,
+    /// The shapes, until the title's card has copied them.
+    shapes: Option<Buffer>,
+    retired: Vec<(u32, Retired)>,
+    frames: u32,
 }
 // SAFETY: `up` pointers are mapped memory owned by the renderer; callers keep a slot to one thread at a time.
 unsafe impl Send for Renderer {}
@@ -201,6 +230,21 @@ impl Maker<'_> {
         }
     }
 
+    /// A buffer only the card uses.
+    fn local(&self, size: u64, usage: vk::BufferUsageFlags) -> Res<Buffer> {
+        let d = self.device;
+        let buffer = unsafe { d.create_buffer(&vk::BufferCreateInfo::default().size(size).usage(usage), None) }.map_err(why("a buffer"))?;
+        let wants = [vk::MemoryPropertyFlags::DEVICE_LOCAL, vk::MemoryPropertyFlags::empty()];
+        let made = self.allocate(unsafe { d.get_buffer_memory_requirements(buffer) }, &wants).and_then(|memory| {
+            unsafe { d.bind_buffer_memory(buffer, memory, 0) }.map(|()| memory).map_err(|e| {
+                unsafe { d.free_memory(memory, None) };
+                format!("a buffer's memory: {e}")
+            })
+        });
+        let memory = made.inspect_err(|_| unsafe { d.destroy_buffer(buffer, None) })?;
+        Ok(Buffer { buffer, memory, at: std::ptr::null_mut(), size })
+    }
+
     fn image(&self, info: vk::ImageCreateInfo<'_>, kind: vk::ImageViewType) -> Res<Image> {
         let d = self.device;
         let info = info.tiling(vk::ImageTiling::OPTIMAL).initial_layout(vk::ImageLayout::UNDEFINED);
@@ -250,6 +294,17 @@ fn destroy_buffer(d: &ash::Device, b: &Buffer) {
     }
 }
 
+fn destroy_sized(d: &ash::Device, s: &Sized) {
+    for i in [&s.cover, &s.depth, &s.mask, &s.half[0], &s.half[1], &s.quarter[0], &s.quarter[1], &s.stormy, &s.out] {
+        destroy_image(d, i);
+    }
+}
+fn destroy_own(d: &ash::Device, o: &Own) {
+    destroy_image(d, &o.frame);
+    destroy_image(d, &o.mix);
+    destroy_buffer(d, &o.depth);
+}
+
 const HOST: vk::MemoryPropertyFlags =
     vk::MemoryPropertyFlags::from_raw(vk::MemoryPropertyFlags::HOST_VISIBLE.as_raw() | vk::MemoryPropertyFlags::HOST_COHERENT.as_raw());
 const CACHED: vk::MemoryPropertyFlags =
@@ -282,46 +337,69 @@ impl Renderer {
                 return Err(e);
             }
         };
+        let memory = unsafe { instance.get_physical_device_memory_properties(card) };
+        let queue = unsafe { device.get_device_queue(family, 0) };
+        let mut r = Self::empty(device, memory, queue, SLOTS);
+        (r.instance, r._entry) = (Some(instance), Some(entry));
+        // On an error `r` is dropped here, which frees what was made.
+        r.make(Some(family), shapes)?;
+        Ok((r, name))
+    }
+
+    /// On the title's own device, for `frame`. Nothing is given to a queue here.
+    pub(crate) fn inside(device: ash::Device, memory: vk::PhysicalDeviceMemoryProperties, shapes: &[u16]) -> Res<Self> {
+        let mut r = Self::empty(device, memory, vk::Queue::null(), FRAMES);
+        r.make(None, shapes)?;
+        Ok(r)
+    }
+
+    fn empty(device: ash::Device, memory: vk::PhysicalDeviceMemoryProperties, queue: vk::Queue, slots: usize) -> Self {
         let none = || Image { image: vk::Image::null(), memory: vk::DeviceMemory::null(), view: vk::ImageView::null(), size: (0, 0) };
-        let mut r = Self {
-            memory: unsafe { instance.get_physical_device_memory_properties(card) },
-            queue: unsafe { device.get_device_queue(family, 0) },
+        Self {
+            memory,
+            queue,
             device,
-            instance,
-            _entry: entry,
+            instance: None,
+            _entry: None,
             pool: vk::CommandPool::null(),
             set_layout: vk::DescriptorSetLayout::null(),
             layout: vk::PipelineLayout::null(),
             descriptors: vk::DescriptorPool::null(),
             samplers: [vk::Sampler::null(); 2],
-            pipelines: [vk::Pipeline::null(); 6],
-            slots: std::array::from_fn(|_| Slot {
-                cmd: vk::CommandBuffer::null(),
-                fence: vk::Fence::null(),
-                up: Buffer::NONE,
-                back: Buffer::NONE,
-                sets: [vk::DescriptorSet::null(); 5],
-            }),
+            pipelines: [vk::Pipeline::null(); PROGRAMS],
+            slots: (0..slots)
+                .map(|_| Slot {
+                    cmd: vk::CommandBuffer::null(),
+                    fence: vk::Fence::null(),
+                    up: Buffer::NONE,
+                    back: Buffer::NONE,
+                    sets: [vk::DescriptorSet::null(); SETS],
+                })
+                .collect(),
             cracks: none(),
             noise: none(),
             scene: none(),
             views: [none(), none()],
             sized: None,
-        };
-        // On an error `r` is dropped here, which frees what was made.
-        r.make(family, shapes)?;
-        Ok((r, name))
+            own: None,
+            shapes: None,
+            retired: Vec::new(),
+            frames: 0,
+        }
     }
 
     fn maker(&self) -> Maker<'_> {
         Maker { device: &self.device, memory: &self.memory }
     }
 
-    fn make(&mut self, family: u32, shapes: &[u16]) -> Res<()> {
+    /// `family`: of the renderer's own queue; None on the title's device.
+    fn make(&mut self, family: Option<u32>, shapes: &[u16]) -> Res<()> {
         let d = &self.device;
-        let info = vk::CommandPoolCreateInfo::default().queue_family_index(family);
-        self.pool = unsafe { d.create_command_pool(&info.flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER), None) }
-            .map_err(why("commands"))?;
+        if let Some(family) = family {
+            let info = vk::CommandPoolCreateInfo::default().queue_family_index(family);
+            self.pool = unsafe { d.create_command_pool(&info.flags(vk::CommandPoolCreateFlags::RESET_COMMAND_BUFFER), None) }
+                .map_err(why("commands"))?;
+        }
         for (i, sampler) in self.samplers.iter_mut().enumerate() {
             let mode = if i == 0 { vk::SamplerAddressMode::CLAMP_TO_EDGE } else { vk::SamplerAddressMode::REPEAT };
             let info = vk::SamplerCreateInfo::default().mag_filter(vk::Filter::LINEAR).min_filter(vk::Filter::LINEAR);
@@ -346,7 +424,7 @@ impl Renderer {
         let push = [vk::PushConstantRange::default().stage_flags(both).size(16)];
         let info = vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts).push_constant_ranges(&push);
         self.layout = unsafe { d.create_pipeline_layout(&info, None) }.map_err(why("the layout"))?;
-        let sets = (SLOTS * 5) as u32;
+        let sets = (self.slots.len() * SETS) as u32;
         let many = |ty, n: u32| vk::DescriptorPoolSize { ty, descriptor_count: n * sets };
         let sizes = [
             many(vk::DescriptorType::UNIFORM_BUFFER, 1),
@@ -356,19 +434,21 @@ impl Renderer {
         ];
         self.descriptors = unsafe { d.create_descriptor_pool(&vk::DescriptorPoolCreateInfo::default().max_sets(sets).pool_sizes(&sizes), None) }
             .map_err(why("the descriptors"))?;
-        let all = [self.set_layout; 5];
+        let all = [self.set_layout; SETS];
         for slot in &mut self.slots {
-            let info = vk::CommandBufferAllocateInfo::default().command_pool(self.pool).command_buffer_count(1);
-            slot.cmd = unsafe { d.allocate_command_buffers(&info) }.map_err(why("commands"))?[0];
-            slot.fence = unsafe { d.create_fence(&vk::FenceCreateInfo::default(), None) }.map_err(why("a fence"))?;
+            if family.is_some() {
+                let info = vk::CommandBufferAllocateInfo::default().command_pool(self.pool).command_buffer_count(1);
+                slot.cmd = unsafe { d.allocate_command_buffers(&info) }.map_err(why("commands"))?[0];
+                slot.fence = unsafe { d.create_fence(&vk::FenceCreateInfo::default(), None) }.map_err(why("a fence"))?;
+            }
             let info = vk::DescriptorSetAllocateInfo::default().descriptor_pool(self.descriptors).set_layouts(&all);
             slot.sets = unsafe { d.allocate_descriptor_sets(&info) }.map_err(why("the descriptors"))?.try_into().map_err(|_| "the descriptors")?;
         }
-        self.make_pipelines()?;
-        self.make_shapes(shapes)
+        self.make_pipelines(family.is_none())?;
+        self.make_shapes(shapes, family.is_none())
     }
 
-    fn make_pipelines(&mut self) -> Res<()> {
+    fn make_pipelines(&mut self, inside: bool) -> Res<()> {
         let d = &self.device;
         let module = |bytes: &[u8]| -> Res<vk::ShaderModule> {
             let code = ash::util::read_spv(&mut Cursor::new(bytes)).map_err(|e| format!("a program: {e}"))?;
@@ -380,25 +460,27 @@ impl Renderer {
             };
         }
         let mut modules = Vec::new();
-        let mut each = || -> Res<[vk::Pipeline; 6]> {
+        let mut each = || -> Res<[vk::Pipeline; PROGRAMS]> {
             for bytes in [
-                &spv!("corner")[..], spv!("whole"), spv!("distance"), spv!("paint"), spv!("shrink"), spv!("blur"), spv!("storm"), spv!("main"),
+                &spv!("corner")[..], spv!("whole"), spv!("distance"), spv!("paint"), spv!("shrink"), spv!("blur"), if inside { &spv!("frame_storm")[..] } else { spv!("storm") }, if inside { &spv!("frame_main")[..] } else { spv!("main") },
+                spv!("frame_near"), spv!("frame_small"), spv!("frame_blend"), spv!("frame"),
             ] {
                 modules.push(module(bytes)?);
             }
-            let mut made = [vk::Pipeline::null(); 6];
-            for (i, format) in [FAR, RGBA, LIGHT, LIGHT, LIGHT, RGBA].into_iter().enumerate() {
+            let mut made = [vk::Pipeline::null(); PROGRAMS];
+            let formats = [FAR, RGBA, LIGHT, LIGHT, LIGHT, if inside { LIGHT } else { RGBA }, FAR, LIGHT, LIGHT];
+            for (i, format) in formats.into_iter().enumerate().take(if inside { PROGRAMS } else { 6 }) {
                 let shapes = i < 2;
                 let stage = |s, m| vk::PipelineShaderStageCreateInfo::default().stage(s).module(m).name(c"main");
                 let stages = [
-                    stage(vk::ShaderStageFlags::VERTEX, modules[usize::from(!shapes)]),
+                    stage(vk::ShaderStageFlags::VERTEX, modules[if i > 5 { 11 } else { usize::from(!shapes) }]),
                     stage(vk::ShaderStageFlags::FRAGMENT, modules[2 + i]),
                 ];
                 let input = vk::PipelineVertexInputStateCreateInfo::default();
                 let assembly = vk::PipelineInputAssemblyStateCreateInfo::default().topology(vk::PrimitiveTopology::TRIANGLE_LIST);
                 let view = vk::PipelineViewportStateCreateInfo::default().viewport_count(1).scissor_count(1);
                 let raster = vk::PipelineRasterizationStateCreateInfo::default().line_width(1.0);
-                let samples = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(if shapes { FOUR } else { ONE });
+                let samples = vk::PipelineMultisampleStateCreateInfo::default().rasterization_samples(if shapes || i == Program::Near as usize { FOUR } else { ONE });
                 let test = i == Program::Cover as usize;
                 let depth = vk::PipelineDepthStencilStateCreateInfo::default().depth_test_enable(test).depth_write_enable(test);
                 let depth = depth.depth_compare_op(vk::CompareOp::GREATER);
@@ -436,7 +518,7 @@ impl Renderer {
     }
 
     /// The cracks' shapes, the noise, and the small pictures (grey until there are real ones).
-    fn make_shapes(&mut self, shapes: &[u16]) -> Res<()> {
+    fn make_shapes(&mut self, shapes: &[u16], inside: bool) -> Res<()> {
         let sides: Vec<u32> = (0..MIPS).map(|m| SIDE >> m).collect();
         let words = sides.iter().map(|&s| (s * s * SLICES * 4) as usize).sum::<usize>() + (CUBE * CUBE * CUBE * 4) as usize;
         if shapes.len() < words {
@@ -448,7 +530,8 @@ impl Renderer {
         self.cracks = self.maker().image(flat.mip_levels(MIPS).array_layers(SLICES), vk::ImageViewType::TYPE_2D_ARRAY)?;
         let cube = info.image_type(vk::ImageType::TYPE_3D).extent(vk::Extent3D { width: CUBE, height: CUBE, depth: CUBE });
         self.noise = self.maker().image(cube.mip_levels(1).array_layers(1), vk::ImageViewType::TYPE_3D)?;
-        self.scene = self.maker().flat(SCENE, RGBA, ONE, usage)?;
+        let seen = if inside { (LIGHT, usage | vk::ImageUsageFlags::COLOR_ATTACHMENT) } else { (RGBA, usage) };
+        self.scene = self.maker().flat(SCENE, seen.0, ONE, seen.1)?;
         for i in 0..2 {
             self.views[i] = self.maker().flat(VIEW, RGBA, ONE, usage)?;
         }
@@ -456,37 +539,16 @@ impl Renderer {
         let up = self.maker().buffer(bytes, vk::BufferUsageFlags::TRANSFER_SRC, &[HOST])?;
         // SAFETY: `up` has room for `words`, and `shapes` has as many.
         unsafe { up.at.copy_from_nonoverlapping(shapes.as_ptr().cast(), bytes as usize) };
+        if inside {
+            self.shapes = Some(up);
+            return Ok(());
+        }
         let d = &self.device;
         let cmd = self.slots[0].cmd;
         let run = || -> Result<(), vk::Result> {
             unsafe {
                 d.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT))?;
-                let to = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
-                self.turn(cmd, &self.cracks, vk::ImageLayout::UNDEFINED, to, range(MIPS, SLICES, false));
-                for i in [&self.noise, &self.scene, &self.views[0], &self.views[1]] {
-                    self.turn(cmd, i, vk::ImageLayout::UNDEFINED, to, range(1, 1, false));
-                }
-                let mut at = 0u64;
-                let copy = |at: u64, mip: u32, slice: u32, (side, deep): (u32, u32)| {
-                    let to = vk::ImageSubresourceLayers { aspect_mask: vk::ImageAspectFlags::COLOR, mip_level: mip, base_array_layer: slice, layer_count: 1 };
-                    vk::BufferImageCopy { buffer_offset: at, image_subresource: to, image_extent: vk::Extent3D { width: side, height: side, depth: deep }, ..Default::default() }
-                };
-                let mut regions = Vec::new();
-                for (mip, &side) in sides.iter().enumerate() {
-                    for slice in 0..SLICES {
-                        regions.push(copy(at, mip as u32, slice, (side, 1)));
-                        at += u64::from(side) * u64::from(side) * 8;
-                    }
-                }
-                d.cmd_copy_buffer_to_image(cmd, up.buffer, self.cracks.image, to, &regions);
-                d.cmd_copy_buffer_to_image(cmd, up.buffer, self.noise.image, to, &[copy(at, 0, 0, (CUBE, CUBE))]);
-                let grey = vk::ClearColorValue { float32: [0.35, 0.35, 0.35, 1.0] };
-                for i in [&self.scene, &self.views[0], &self.views[1]] {
-                    d.cmd_clear_color_image(cmd, i.image, to, &grey, &[range(1, 1, false)]);
-                    self.turn(cmd, i, to, READ, range(1, 1, false));
-                }
-                self.turn(cmd, &self.noise, to, READ, range(1, 1, false));
-                self.turn(cmd, &self.cracks, to, READ, range(MIPS, SLICES, false));
+                self.record_shapes(cmd, &up);
                 d.end_command_buffer(cmd)?;
                 let cmds = [cmd];
                 d.queue_submit(self.queue, &[vk::SubmitInfo::default().command_buffers(&cmds)], vk::Fence::null())?;
@@ -496,6 +558,40 @@ impl Renderer {
         let ran = run();
         destroy_buffer(d, &up);
         ran.map_err(why("the shapes"))
+    }
+
+    fn record_shapes(&self, cmd: vk::CommandBuffer, up: &Buffer) {
+        let d = &self.device;
+        let to = vk::ImageLayout::TRANSFER_DST_OPTIMAL;
+        self.turn(cmd, &self.cracks, vk::ImageLayout::UNDEFINED, to, range(MIPS, SLICES, false));
+        for i in [&self.noise, &self.scene, &self.views[0], &self.views[1]] {
+            self.turn(cmd, i, vk::ImageLayout::UNDEFINED, to, range(1, 1, false));
+        }
+        let mut at = 0u64;
+        let copy = |at: u64, mip: u32, slice: u32, (side, deep): (u32, u32)| {
+            let to = vk::ImageSubresourceLayers { aspect_mask: vk::ImageAspectFlags::COLOR, mip_level: mip, base_array_layer: slice, layer_count: 1 };
+            vk::BufferImageCopy { buffer_offset: at, image_subresource: to, image_extent: vk::Extent3D { width: side, height: side, depth: deep }, ..Default::default() }
+        };
+        let mut regions = Vec::new();
+        for mip in 0..MIPS {
+            let side = SIDE >> mip;
+            for slice in 0..SLICES {
+                regions.push(copy(at, mip, slice, (side, 1)));
+                at += u64::from(side) * u64::from(side) * 8;
+            }
+        }
+        let grey = vk::ClearColorValue { float32: [0.35, 0.35, 0.35, 1.0] };
+        // SAFETY: `cmd` is being recorded, and the pictures and `up` are this renderer's.
+        unsafe {
+            d.cmd_copy_buffer_to_image(cmd, up.buffer, self.cracks.image, to, &regions);
+            d.cmd_copy_buffer_to_image(cmd, up.buffer, self.noise.image, to, &[copy(at, 0, 0, (CUBE, CUBE))]);
+            for i in [&self.scene, &self.views[0], &self.views[1]] {
+                d.cmd_clear_color_image(cmd, i.image, to, &grey, &[range(1, 1, false)]);
+                self.turn(cmd, i, to, READ, range(1, 1, false));
+            }
+        }
+        self.turn(cmd, &self.noise, to, READ, range(1, 1, false));
+        self.turn(cmd, &self.cracks, to, READ, range(MIPS, SLICES, false));
     }
 
     /// Waits for everything written before, whatever wrote it: a few passes a picture, so nothing finer is needed.
@@ -513,9 +609,7 @@ impl Renderer {
             unsafe {
                 let _ = self.device.device_wait_idle();
             }
-            for i in [&s.cover, &s.depth, &s.mask, &s.half[0], &s.half[1], &s.quarter[0], &s.quarter[1], &s.stormy, &s.out] {
-                destroy_image(&self.device, i);
-            }
+            destroy_sized(&self.device, &s);
         }
     }
 
@@ -535,7 +629,14 @@ impl Renderer {
         if self.sized.as_ref().is_some_and(|s| s.size == size) {
             return Ok(());
         }
-        self.free_sized();
+        let inside = self.instance.is_none();
+        if inside {
+            if let (Some(s), Some(o)) = (self.sized.take(), self.own.take()) {
+                self.retired.push((self.frames, Retired::Pictures(Box::new(s), Box::new(o))));
+            }
+        } else {
+            self.free_sized();
+        }
         let m = self.maker();
         let drawn = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::COLOR_ATTACHMENT;
         let half = (size.0.div_ceil(2), size.1.div_ceil(2));
@@ -550,7 +651,7 @@ impl Renderer {
             (quarter, LIGHT, ONE, drawn),
             (quarter, LIGHT, ONE, drawn),
             (half, LIGHT, ONE, drawn),
-            (size, RGBA, ONE, vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC),
+            (size, if inside { LIGHT } else { RGBA }, ONE, drawn | vk::ImageUsageFlags::TRANSFER_SRC),
         ] {
             match m.flat(size, format, samples, usage) {
                 Ok(i) => made.push(i),
@@ -574,17 +675,51 @@ impl Renderer {
             stormy: next(),
             out: next(),
         });
+        if inside {
+            match self.make_own(size) {
+                Ok(own) => self.own = Some(own),
+                Err(e) => {
+                    // Never used: nothing waits for it.
+                    if let Some(s) = self.sized.take() {
+                        destroy_sized(&self.device, &s);
+                    }
+                    return Err(e);
+                }
+            }
+        }
         Ok(())
+    }
+
+    fn make_own(&self, size: (u32, u32)) -> Res<Own> {
+        let (d, m) = (&self.device, self.maker());
+        let copied = vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED;
+        let frame = m.flat(size, LIGHT, ONE, copied)?;
+        let mix = m
+            .flat(size, LIGHT, ONE, vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::TRANSFER_SRC)
+            .inspect_err(|_| destroy_image(d, &frame))?;
+        let bytes = u64::from(size.0) * u64::from(size.1) * 4;
+        let usage = vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST;
+        let depth = m.local(bytes, usage).inspect_err(|_| {
+            destroy_image(d, &frame);
+            destroy_image(d, &mix);
+        })?;
+        Ok(Own { frame, mix, depth })
     }
 
     /// The memory of a slot not in use, with room for `corners`: see `*_AT`.
     pub fn memory(&mut self, slot: usize, corners: u64) -> Res<*mut u8> {
-        let need = VERTS_AT + corners.max(3) * 16;
+        let need = VERTS_AT + corners.max(3) * 16 + 16;
         if self.slots[slot].up.size < need {
-            destroy_buffer(&self.device, &self.slots[slot].up);
-            self.slots[slot].up = Buffer::NONE;
+            let old = std::mem::replace(&mut self.slots[slot].up, Buffer::NONE);
+            if self.instance.is_some() {
+                destroy_buffer(&self.device, &old);
+            } else {
+                self.retired.push((self.frames, Retired::Buffer(old)));
+            }
             let usage = vk::BufferUsageFlags::UNIFORM_BUFFER | vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_SRC;
-            self.slots[slot].up = self.maker().buffer(need + need / 2, usage, &[HOST])?;
+            // The last word is for the card: the number of the picture it has finished.
+            let usage = usage | vk::BufferUsageFlags::TRANSFER_DST;
+            self.slots[slot].up = self.maker().buffer((need + need / 2 + 4).next_multiple_of(16), usage, &[HOST])?;
         }
         Ok(self.slots[slot].up.at)
     }
@@ -605,7 +740,83 @@ impl Renderer {
         self.record(slot, s, job).map_err(why("drawing"))
     }
 
-    /// The five sets differ only in `source`, the picture a blur reads.
+    pub(crate) fn done(&self, slot: usize, number: u32) -> bool {
+        let up = &self.slots[slot].up;
+        // SAFETY: the last word of the slot's own memory.
+        number == 0 || up.at.is_null() || unsafe { up.at.add(up.size as usize - 4).cast::<u32>().read_volatile() } == number
+    }
+
+    /// Draws into the title's frame: `colour` and `depth` are its pictures, both in GENERAL, and `cmd` is recording for
+    /// a queue that draws. `number` is written to the slot's memory when the card is done.
+    pub(crate) fn frame(&mut self, cmd: vk::CommandBuffer, slot: usize, job: &Job, colour: vk::Image, depth: vk::Image, number: u32) -> Res<()> {
+        let old = std::mem::take(&mut self.retired);
+        for (when, what) in old {
+            if self.frames.wrapping_sub(when) < 64 {
+                self.retired.push((when, what));
+                continue;
+            }
+            match what {
+                Retired::Pictures(s, o) => {
+                    destroy_sized(&self.device, &s);
+                    destroy_own(&self.device, &o);
+                }
+                Retired::Buffer(b) => destroy_buffer(&self.device, &b),
+            }
+        }
+        self.frames = self.frames.wrapping_add(1);
+        let shapes = self.shapes.take();
+        let (Some(s), Some(o)) = (&self.sized, &self.own) else { return Err("no size".into()) };
+        self.write_sets(slot, s);
+        let d = &self.device;
+        let k = &self.slots[slot];
+        let (undefined, general) = (vk::ImageLayout::UNDEFINED, vk::ImageLayout::GENERAL);
+        let (to, from) = (vk::ImageLayout::TRANSFER_DST_OPTIMAL, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
+        let whole = range(1, 1, false);
+        let layer = |aspect| vk::ImageSubresourceLayers::default().aspect_mask(aspect).layer_count(1);
+        let part = |[x, y, w, h]: [u32; 4]| {
+            let ends = [vk::Offset3D { x: x as i32, y: y as i32, z: 0 }, vk::Offset3D { x: (x + w) as i32, y: (y + h) as i32, z: 1 }];
+            let colour = layer(vk::ImageAspectFlags::COLOR);
+            vk::ImageBlit::default().src_subresource(colour).dst_subresource(colour).src_offsets(ends).dst_offsets(ends)
+        };
+        let every = vk::PipelineStageFlags::ALL_COMMANDS;
+        let both = vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE;
+        let wait = |stage, access| {
+            let b = vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::MEMORY_WRITE).dst_access_mask(access);
+            // SAFETY: `cmd` is recording, outside a render pass.
+            unsafe { d.cmd_pipeline_barrier(cmd, every, stage, vk::DependencyFlags::empty(), &[b], &[], &[]) };
+        };
+        wait(every, both);
+        if let Some(up) = &shapes {
+            self.record_shapes(cmd, up);
+        }
+        self.turn(cmd, &o.frame, undefined, to, whole);
+        let (w, h) = s.size;
+        let region = vk::BufferImageCopy::default()
+            .image_subresource(layer(vk::ImageAspectFlags::DEPTH))
+            .image_extent(vk::Extent3D { width: w, height: h, depth: 1 });
+        // SAFETY: the title's pictures are live for this command buffer; the rest is this renderer's.
+        unsafe {
+            d.cmd_blit_image(cmd, colour, general, o.frame.image, to, &[part([0, 0, w, h])], vk::Filter::NEAREST);
+            d.cmd_copy_image_to_buffer(cmd, depth, general, o.depth.buffer, &[region]);
+        }
+        self.turn(cmd, &o.frame, to, READ, whole);
+        wait(every, both);
+        self.passes(cmd, slot, s, job, Some(o));
+        self.turn(cmd, &o.mix, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, from, whole);
+        // SAFETY: as above; the slot's last word is not part of what it draws.
+        unsafe {
+            d.cmd_blit_image(cmd, o.mix.image, from, colour, general, &[part(job.rect)], vk::Filter::NEAREST);
+            wait(every, both);
+            d.cmd_fill_buffer(cmd, k.up.buffer, k.up.size - 4, 4, number);
+            wait(every | vk::PipelineStageFlags::HOST, both | vk::AccessFlags::HOST_READ);
+        }
+        if let Some(up) = shapes {
+            self.retired.push((self.frames, Retired::Buffer(up)));
+        }
+        Ok(())
+    }
+
+    /// The first five sets differ only in `source`, the picture a blur reads. The last is for the title's own frame.
     fn write_sets(&self, slot: usize, s: &Sized) {
         let k = &self.slots[slot];
         let buffer = |offset, range| [vk::DescriptorBufferInfo { buffer: k.up.buffer, offset, range }];
@@ -628,12 +839,43 @@ impl Renderer {
             writes.extend(images.iter().zip(12..).map(|(i, n)| one(n, vk::DescriptorType::SAMPLED_IMAGE).image_info(i)));
             unsafe { self.device.update_descriptor_sets(&writes, &[]) };
         }
+        if let Some(o) = &self.own {
+            let depth = [vk::DescriptorBufferInfo { buffer: o.depth.buffer, offset: 0, range: vk::WHOLE_SIZE }];
+            let (effects, frame) = (picture(&s.out), picture(&o.frame));
+            let one = |n: u32, kind| vk::WriteDescriptorSet::default().dst_set(k.sets[5]).dst_binding(n).descriptor_type(kind);
+            let writes = [
+                one(10, vk::DescriptorType::STORAGE_BUFFER).buffer_info(&depth),
+                one(21, vk::DescriptorType::SAMPLED_IMAGE).image_info(&effects),
+                one(22, vk::DescriptorType::SAMPLED_IMAGE).image_info(&frame),
+                one(40, vk::DescriptorType::SAMPLER).image_info(&sampler[0]),
+            ];
+            unsafe { self.device.update_descriptor_sets(&writes, &[]) };
+        }
     }
 
     fn record(&self, slot: usize, s: &Sized, job: &Job) -> Result<(), vk::Result> {
         let d = &self.device;
         let k = &self.slots[slot];
         let cmd = k.cmd;
+        let (colour, from) = (vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL, vk::ImageLayout::TRANSFER_SRC_OPTIMAL);
+        unsafe {
+            d.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT))?;
+            self.passes(cmd, slot, s, job, None);
+            self.turn(cmd, &s.out, colour, from, range(1, 1, false));
+            d.cmd_copy_image_to_buffer(cmd, s.out.image, from, k.back.buffer, &[flat_copy(0, job.rect)]);
+            let done = vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::TRANSFER_WRITE).dst_access_mask(vk::AccessFlags::HOST_READ);
+            d.cmd_pipeline_barrier(cmd, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::HOST, vk::DependencyFlags::empty(), &[done], &[], &[]);
+            d.end_command_buffer(cmd)?;
+            d.reset_fences(&[k.fence])?;
+            let cmds = [cmd];
+            d.queue_submit(self.queue, &[vk::SubmitInfo::default().command_buffers(&cmds)], k.fence)
+        }
+    }
+
+    /// The effects into `out`; in the title's own frame also over it, into `mix`, which stays a target.
+    fn passes(&self, cmd: vk::CommandBuffer, slot: usize, s: &Sized, job: &Job, own: Option<&Own>) {
+        let d = &self.device;
+        let k = &self.slots[slot];
         let (undefined, colour) = (vk::ImageLayout::UNDEFINED, vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL);
         let whole = range(1, 1, false);
         // Draws into one picture, cleared first; `part` is the wanted part in its own pixels.
@@ -668,8 +910,10 @@ impl Renderer {
                     // Upside down: Direct3D's up.
                     d.cmd_set_viewport(cmd, 0, &[vk::Viewport { x: 0.0, y: h, width: w, height: -h, min_depth: 0.0, max_depth: 1.0 }]);
                     let [x, y, pw, ph] = job.rect;
-                    let (x0, y0) = (x / shrink, y / shrink);
-                    let (x1, y1) = ((x + pw).div_ceil(shrink).min(extent.width), (y + ph).div_ceil(shrink).min(extent.height));
+                    // 0: all of it, whatever part is wanted.
+                    let (x0, y0) = if shrink == 0 { (0, 0) } else { (x / shrink, y / shrink) };
+                    let end = |to: u32, most: u32| if shrink == 0 { most } else { to.div_ceil(shrink).min(most) };
+                    let (x1, y1) = (end(x + pw, extent.width), end(y + ph, extent.height));
                     d.cmd_set_scissor(cmd, 0, &[vk::Rect2D {
                         offset: vk::Offset2D { x: x0 as i32, y: y0 as i32 },
                         extent: vk::Extent2D { width: x1 - x0, height: y1 - y0 },
@@ -689,7 +933,6 @@ impl Renderer {
         };
         let read = |i: &Image| self.turn(cmd, i, colour, READ, whole);
         unsafe {
-            d.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT))?;
             let small = [(1, &self.scene, SCENE_AT), (2, &self.views[0], VIEW_AT), (4, &self.views[1], VIEW_AT + (VIEW_AT_STEP))];
             for (bit, i, at) in small {
                 if job.fresh & bit == 0 {
@@ -702,7 +945,13 @@ impl Renderer {
             }
         }
         let covers = (job.covers > 0).then_some((Program::Cover, 0, 0, job.corners, job.covers));
-        pass(&s.cover, 60000.0, Some(&s.depth), covers, 1);
+        if own.is_some() {
+            pass(&self.scene, 0.0, None, Some((Program::Small, 5, 0, 0, 3)), 0);
+            read(&self.scene);
+            pass(&s.cover, 60000.0, None, Some((Program::Near, 5, job.near.to_bits(), 0, 3)), 1);
+        } else {
+            pass(&s.cover, 60000.0, Some(&s.depth), covers, 1);
+        }
         read(&s.cover);
         pass(&s.mask, 0.0, None, (job.corners > 0).then_some((Program::People, 0, 0, 0, job.corners)), 1);
         read(&s.mask);
@@ -728,16 +977,9 @@ impl Renderer {
         pass(&s.stormy, 0.0, None, (job.storm != 0).then_some((Program::Storm, 0, 7, 0, 3)), 2);
         read(&s.stormy);
         pass(&s.out, 0.0, None, Some((Program::Main, 0, 7, 0, 3)), 1);
-        unsafe {
-            let from = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
-            self.turn(cmd, &s.out, colour, from, whole);
-            d.cmd_copy_image_to_buffer(cmd, s.out.image, from, k.back.buffer, &[flat_copy(0, job.rect)]);
-            let done = vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::TRANSFER_WRITE).dst_access_mask(vk::AccessFlags::HOST_READ);
-            d.cmd_pipeline_barrier(cmd, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::HOST, vk::DependencyFlags::empty(), &[done], &[], &[]);
-            d.end_command_buffer(cmd)?;
-            d.reset_fences(&[k.fence])?;
-            let cmds = [cmd];
-            d.queue_submit(self.queue, &[vk::SubmitInfo::default().command_buffers(&cmds)], k.fence)
+        if let Some(o) = own {
+            read(&s.out);
+            pass(&o.mix, 0.0, None, Some((Program::Blend, 5, 0, 0, 3)), 1);
         }
     }
 
@@ -777,9 +1019,15 @@ impl Waiter {
 
 impl Drop for Renderer {
     fn drop(&mut self) {
-        let _ = unsafe { self.device.device_wait_idle() };
-        self.rest();
+        // On the title's device this runs only for one that never drew: see `Inside`.
+        if self.instance.is_some() {
+            let _ = unsafe { self.device.device_wait_idle() };
+            self.rest();
+        }
         let d = &self.device;
+        if let Some(b) = &self.shapes {
+            destroy_buffer(d, b);
+        }
         for i in [&self.cracks, &self.noise, &self.scene, &self.views[0], &self.views[1]] {
             if !i.image.is_null() {
                 destroy_image(d, i);
@@ -799,8 +1047,10 @@ impl Drop for Renderer {
             d.destroy_pipeline_layout(self.layout, None);
             d.destroy_descriptor_set_layout(self.set_layout, None);
             d.destroy_command_pool(self.pool, None);
-            d.destroy_device(None);
-            self.instance.destroy_instance(None);
+            if let Some(instance) = &self.instance {
+                d.destroy_device(None);
+                instance.destroy_instance(None);
+            }
         }
     }
 }

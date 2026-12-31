@@ -3509,6 +3509,17 @@
 -    CoUninitialize();
 -}
 -}
+--- a/samples/trainer/trainer_world.inc
++++ b/samples/trainer/trainer_world.inc
+@@ -152,7 +152,7 @@
+             const float age = static_cast<float>(now - c->from) / 1000.0f, left = static_cast<float>(c->till - now) / 1000.0f;
+             put(m.at, c->at), put(m.n, c->n), put(m.t, c->t);
+             const float open = std::clamp(age / c->opens, 0.0f, 1.0f);
+-            m.radius = c->r, m.kind = static_cast<float>(c->kind), m.grow = open * (2.0f - open), m.fade = std::clamp(left / 8.0f, 0.0f, 1.0f) * c->see * room, m.heat = c->heat * std::exp(-age / 9.0f), m.deep = c->deep, m.ends = static_cast<float>(c->ends);
++            m.radius = c->r, m.kind = static_cast<float>(c->kind), m.grow = open * (2.0f - open), m.fade = std::clamp(left / 8.0f, 0.0f, 1.0f) * (vyne_world_inside() ? 1.0f : c->see) * room, m.heat = c->heat * std::exp(-age / 9.0f), m.deep = c->deep, m.ends = static_cast<float>(c->ends);
+             wlMarks_.push_back(m);
+         }
+         l.all_marks = wlMarks_.data(), l.marks = static_cast<std::uint32_t>(wlMarks_.size());
 --- a/samples/trainer/trainer_worldown.inc
 +++ b/samples/trainer/trainer_worldown.inc
 @@ -2,10 +2,12 @@

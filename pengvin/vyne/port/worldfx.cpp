@@ -4,6 +4,9 @@
 // src/worldfx.rs draws them on a small Vulkan device of the port's own, and PengVIn lays the pictures over the
 // title's, under the menu. It works with every upscaler, as it needs nothing from the title's renderer.
 //
+// Such a picture is some milliseconds late, so it slides when the camera turns, and only people and vehicles hide it.
+// Where PengVIn runs the upscaler itself, `InFrame` draws in the title's own frame instead, before it is scaled up.
+//
 // Four threads meet here, all through g_mu:
 //   the script tick   Submit: what to draw, and where the camera is
 //   Drawer            draws the newest of them and hands the card's work to Finisher, which waits for the picture
@@ -33,6 +36,7 @@
 // src/worldfx.rs
 struct FxJob {
     std::uint32_t rect[4], corners, covers, storm, fresh;
+    float near_;
 };
 extern "C" {
 bool vyfx_probe(char *out, std::size_t cap);
@@ -42,6 +46,12 @@ void vyfx_rest(void *);
 std::uint8_t *vyfx_memory(void *, std::uint32_t slot, std::uint32_t w, std::uint32_t h, std::uint32_t corners, char *out, std::size_t cap);
 bool vyfx_draw(void *, std::uint32_t slot, const FxJob *, void **waiter, char *out, std::size_t cap);
 const std::uint8_t *vyfx_wait(void *waiter);
+// src/worldfx_frame.rs
+void vyin_shapes(const std::uint16_t *shapes, std::size_t n);
+std::uint8_t *vyin_memory(const pengvin_pre_upscale_frame_t *frame, std::uint32_t corners);
+bool vyin_draw(const pengvin_pre_upscale_frame_t *frame, const FxJob *);
+void vyin_stop();
+void vhshim_image(std::uintptr_t *base, std::size_t *size);
 }
 
 namespace shvi::worldfx {
@@ -61,7 +71,7 @@ double NowMs() {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-struct Camera { double t = 0; float at[3]{}, right[3]{}, up[3]{}, ahead[3]{}, scale[2]{1, 1}; };
+struct Camera { double t = 0; float at[3]{}, right[3]{}, up[3]{}, ahead[3]{}, scale[2]{1, 1}, near_ = 0; };
 struct Picture {
     std::uint64_t number = 0;
     std::uint32_t w = 0, h = 0;
@@ -159,7 +169,7 @@ struct Grab {
     bool asked = false; Purpose purpose = Purpose::Scene; std::uint32_t number = 0; int eye = 0; float portal = 0;
     double at = 0, served = 0; Camera cam;
 };
-struct Small { std::vector<std::uint8_t> bytes; Camera cam; bool have = false, fresh = false; };
+struct Small { std::vector<std::uint8_t> bytes; Camera cam; bool have = false, fresh = false, fresh_inside = false; };
 struct Eye { Small picture; float number = 0; };
 
 // Never destroyed: the title may end without asking the threads to.
@@ -186,6 +196,8 @@ struct Drawn { int slot; void *waiter; EntryP entry; std::uint32_t rect[4], w, h
 std::deque<Drawn> g_drawn;
 bool g_busy[kSlots]{};
 bool g_running = false, g_provided = false;
+std::uint64_t g_hook = 0;                           // PengVIn's, while there is something to draw; the script tick's
+std::atomic<double> g_inside_at{-1e9};              // when the effects were last drawn in the title's own frame
 std::atomic<bool> g_stop{false}, g_there{false};
 std::thread *const g_threads = new std::thread[4];   // the last looks for a card
 
@@ -209,6 +221,8 @@ template <class F> void Guarded(F &&f) {
         TurnOff("an error");
     }
 }
+
+bool Inside(double now) { return now - g_inside_at < 250; }
 
 // --- the title's own picture -------------------------------------------------------------------------------------
 
@@ -322,7 +336,7 @@ void Took(std::uintptr_t, std::uint32_t seq, std::uint32_t w, std::uint32_t h, b
         return;
     }
     Small s;
-    s.cam = g.cam, s.have = s.fresh = true;
+    s.cam = g.cam, s.have = s.fresh = s.fresh_inside = true;
     if (g.purpose == Purpose::Eye) {
         Shrink(rgba, w, h, kViewW, kViewH, s.bytes);
         std::lock_guard<std::mutex> l(g_mu);
@@ -419,7 +433,7 @@ bool Show(std::uint32_t w, std::uint32_t h, pengvin_external_overlay_frame_t *ou
         const bool out_of = (eye == 0 || eye == 1) && e->eye_ticks >= 6 && words.portals[eye].on > 0;
         if (out_of && (!g_eye[eye].picture.have || g_eye[eye].number != words.portals[eye].number))
             Ask(Purpose::Eye, now, eye, words.portals[eye].number);
-        else if (!last.keep && !keep) {
+        else if (!last.keep && !keep && !Inside(now)) {
             const double pace = (g_delay.much > 10 ? 160 : 80) * (h > 1600 ? 1.5 : 1) * (g_failed > 20 ? 20 : 1);
             if (now - g_scene_at > pace)
                 g_scene_at = now, Ask(Purpose::Scene, now);
@@ -432,7 +446,7 @@ bool Show(std::uint32_t w, std::uint32_t h, pengvin_external_overlay_frame_t *ou
             --g_hold;
         return Give(g_kept, out);
     }
-    if (eye >= 0 || e->nothing)
+    if (eye >= 0 || e->nothing || Inside(now))
         return false;
     // Not drawn in time: the one before it is nearest to it.
     if (e->picture)
@@ -473,9 +487,9 @@ struct Reach {
         y0 = std::min(y0, 0.5f - (y + grow) * sy), y1 = std::max(y1, 0.5f - (y - grow) * sy);
     }
 };
-bool Part(const Entry &e, std::uint32_t w, std::uint32_t h, std::uint32_t rect[4]) {
+bool Part(const Entry &e, const Camera &cam, std::uint32_t w, std::uint32_t h, std::uint32_t rect[4]) {
     const Words &k = e.look.words;
-    Reach r{e.cam};
+    Reach r{cam};
     if (k.storm_on > 0 || k.beam_on > 0)
         r.All();
     for (std::size_t i = 0; i < e.all.size(); i += 5)
@@ -498,8 +512,8 @@ bool Part(const Entry &e, std::uint32_t w, std::uint32_t h, std::uint32_t rect[4
     return true;
 }
 
-void Fill(const Entry &e, std::uint32_t w, std::uint32_t h, const Small &scene, const Eye *eyes, std::uint8_t *to) {
-    const Camera &cam = e.cam;
+// `inside`: for the title's own frame, whose depth hides what is behind something, and which has no radar yet.
+void Fill(const Entry &e, const Camera &cam, bool inside, std::uint32_t w, std::uint32_t h, const Small &scene, const Eye *eyes, std::uint8_t *to) {
     const Look &k = e.look;
     const Words &words = k.words;
     const auto from_cam = [&](const float *p, float *o) { for (int a = 0; a < 3; ++a) o[a] = p[a] - cam.at[a]; };
@@ -531,6 +545,13 @@ void Fill(const Entry &e, std::uint32_t w, std::uint32_t h, const Small &scene, 
         std::copy_n(scene.cam.right, 3, f.grab[0]), std::copy_n(scene.cam.up, 3, f.grab[1]), std::copy_n(scene.cam.ahead, 3, f.grab[2]);
         f.grab[0][3] = scene.cam.scale[0], f.grab[1][3] = scene.cam.scale[1];
     }
+    if (inside) {
+        static std::uint32_t drawn = 0;
+        f.linear = 1, f.unused1 = float(++drawn % 64);
+        std::fill_n(f.map, 4, 0.0f), std::fill_n(f.storm_see, 4, 1.0f), std::fill_n(f.beam_see, 4, 1.0f);
+        for (Portal4 &o : f.portals)
+            o.see = 1;
+    }
     std::memcpy(to, &f, sizeof f);
     std::uint8_t *m = to + kMarksAt;
     for (Mark q : e.marks)
@@ -538,6 +559,8 @@ void Fill(const Entry &e, std::uint32_t w, std::uint32_t h, const Small &scene, 
     std::uint8_t *v = to + kVertsAt;
     for (const auto *from : {&e.all, &e.covers})
         for (const Vert &q : *from) {
+            if (inside && from == &e.covers)
+                break;
             const Vert r{{q.at[0] - cam.at[0], q.at[1] - cam.at[1], q.at[2] - cam.at[2]}, q.colour};
             std::memcpy(v, &r, sizeof r), v += sizeof r;
         }
@@ -562,6 +585,7 @@ void Drawer() {
         const double from = NowMs();
         std::vector<std::uint16_t> shapes;
         MakeShapes(shapes);
+        vyin_shapes(shapes.data(), shapes.size());
         r.at = vyfx_open(shapes.data(), shapes.size(), said, sizeof said);
         if (!r.at)
             return TurnOff(said);
@@ -593,7 +617,7 @@ void Drawer() {
             continue;
         const std::uint32_t th = std::min(g_screenH, g_rows), tw = std::max(1u, std::uint32_t(std::lround(double(g_screenW) * th / g_screenH)));
         std::uint32_t rect[4];
-        if (!Part(*e, tw, th, rect)) {
+        if (Inside(NowMs()) || !Part(*e, e->cam, tw, th, rect)) {
             e->nothing = true;
             continue;
         }
@@ -616,7 +640,7 @@ void Drawer() {
         std::uint8_t *to = vyfx_memory(r.at, std::uint32_t(slot), w, h, corners + covers, said, sizeof said);
         bool ok = to != nullptr;
         if (ok) {
-            Fill(*e, w, h, scene, eyes, to);
+            Fill(*e, e->cam, false, w, h, scene, eyes, to);
             if (fresh_scene)
                 std::memcpy(to + kSceneAt, scene.bytes.data(), scene.bytes.size());
             for (int i = 0; i < 2; ++i)
@@ -694,6 +718,225 @@ void Finisher() {
     }
 }
 
+// --- in the title's own frame ------------------------------------------------------------------------------------
+
+// The title tells a script only which camera the last frame was drawn with. While it records a frame, that frame's own
+// camera is already in its data. Where, differs from build to build, so it is looked for: places that have the camera
+// just told. Of those, one is right that has, while a frame is recorded, the camera that is told after it.
+struct Place {
+    const float *at;      // the camera's `ahead`: three floats together, or one below the other in rows of four
+    int step, right, up, where;
+    const float *first, *end; // the data it lies in
+    Camera held;
+    bool taken = false;
+    int good = 0, bad = 0;
+};
+std::mutex &g_places_mu = *new std::mutex;
+std::vector<Place> g_places;
+int g_looks = 0;
+double g_looked = 0;
+bool g_found_said = false;
+
+bool Same(const float *a, const float *b, float by) { return std::fabs(a[0] - b[0]) < by && std::fabs(a[1] - b[1]) < by && std::fabs(a[2] - b[2]) < by; }
+// The camera at a place, or false. Its sides may be stored the other way round: `like` says which way they point.
+bool Read(const Place &p, const Camera &like, Camera &out) {
+    const auto three = [&](int from, float *o) { for (int k = 0; k < 3; ++k) o[k] = p.at[from + k * p.step]; };
+    float r[3], u[3], a[3], w[3];
+    three(0, a), three(p.right, r), three(p.up, u);
+    if (p.step == 1)
+        three(p.where, w);
+    else
+        for (int k = 0; k < 3; ++k)
+            w[k] = -(r[k] * p.at[p.right + 12] + u[k] * p.at[p.up + 12] + a[k] * p.at[12]);
+    for (float *v : {r, u, a})
+        if (!(std::fabs(Dot(v, v) - 1) < 0.01f))
+            return false;
+    if (!(std::fabs(Dot(r, u)) < 0.01f && std::fabs(Dot(r, a)) < 0.01f && std::fabs(Dot(u, a)) < 0.01f) || !std::isfinite(w[0] + w[1] + w[2]))
+        return false;
+    const auto turned = [](float *v, const float *by) { if (Dot(v, by) < 0) for (int k = 0; k < 3; ++k) v[k] = -v[k]; };
+    turned(r, like.right), turned(u, like.up), turned(a, like.ahead);
+    out = like;
+    std::copy_n(r, 3, out.right), std::copy_n(u, 3, out.up), std::copy_n(a, 3, out.ahead), std::copy_n(w, 3, out.at);
+    return true;
+}
+// With g_places_mu held.
+void LookFor(const Camera &c) {
+    std::uintptr_t base = 0;
+    std::size_t size = 0;
+    vhshim_image(&base, &size);
+    if (!base || size < 0x1000)
+        return;
+    const auto u32 = [](std::uintptr_t a) { return *reinterpret_cast<const std::uint32_t *>(a); };
+    const auto u16 = [](std::uintptr_t a) { return *reinterpret_cast<const std::uint16_t *>(a); };
+    const std::uintptr_t pe = base + u32(base + 0x3C);
+    std::uintptr_t s = pe + 24 + u16(pe + 20);
+    for (int k = u16(pe + 6); k-- > 0; s += 40) {
+        const std::uint32_t flags = u32(s + 36), rva = u32(s + 12);
+        std::size_t bytes = std::max(u32(s + 8), u32(s + 16));
+        // Data that is written, never code.
+        if (!(flags & 0x80000000u) || (flags & 0x20000000u) || rva >= size)
+            continue;
+        bytes = std::min(bytes, size - rva);
+        if (bytes < 256)
+            continue;
+        const float *first = reinterpret_cast<const float *>(base + rva), *end = first + bytes / 4 - 32;
+        for (const float *f = first + 16; f < end && g_places.size() < 64; ++f) {
+            if (std::fabs(std::fabs(f[0]) - std::fabs(c.ahead[0])) > 2e-4f)
+                continue;
+            for (const int step : {1, 4}) {
+                const float a[3] = {f[0], f[step], f[2 * step]}, back[3] = {-a[0], -a[1], -a[2]};
+                if (!Same(a, c.ahead, 2e-4f) && !Same(back, c.ahead, 2e-4f))
+                    continue;
+                static constexpr int kRows[6] = {-12, -8, -4, 4, 8, 12}, kColumns[4] = {-2, -1, 1, 2};
+                const int *sides = step == 1 ? kRows : kColumns, many = step == 1 ? 6 : 4;
+                const auto side = [&](const float *of) {
+                    for (int i = 0; i < many; ++i) {
+                        const float v[3] = {f[sides[i]], f[sides[i] + step], f[sides[i] + 2 * step]}, o[3] = {-v[0], -v[1], -v[2]};
+                        if (Same(v, of, 2e-3f) || Same(o, of, 2e-3f))
+                            return sides[i];
+                    }
+                    return 0;
+                };
+                Place p{f, step, side(c.right), side(c.up), 0, first, end, {}};
+                if (!p.right || !p.up)
+                    continue;
+                if (step == 1)
+                    for (int i = 0; i < 6 && !p.where; ++i)
+                        if (const float v[3] = {f[kRows[i]], f[kRows[i] + 1], f[kRows[i] + 2]}; Same(v, c.at, 0.02f))
+                            p.where = kRows[i];
+                Camera got;
+                if ((step == 1 && !p.where) || !Read(p, c, got) || !Same(got.at, c.at, 0.05f))
+                    continue;
+                if (std::none_of(g_places.begin(), g_places.end(), [&](const Place &q) { return q.at == f && q.step == step; }))
+                    g_places.push_back(p);
+            }
+        }
+    }
+}
+const Place *Best() {
+    const Place *best = nullptr;
+    for (const Place &p : g_places)
+        if (p.good >= 4 && p.good > 8 * p.bad && (!best || p.good - 8 * p.bad > best->good - 8 * best->bad))
+            best = &p;
+    return best;
+}
+// On the script tick, with the camera just told.
+void Told(const Camera &c) {
+    static Camera before;
+    std::lock_guard<std::mutex> l(g_places_mu);
+    const bool moved = !Same(c.ahead, before.ahead, 2e-3f) || !Same(c.at, before.at, 0.02f);
+    if (moved) {
+        for (Place &p : g_places)
+            if (p.taken)
+                p.taken = false, ++(Same(p.held.ahead, c.ahead, 1e-3f) && Same(p.held.at, c.at, 0.03f) ? p.good : p.bad);
+        // Old mistakes count less and less.
+        for (Place &p : g_places)
+            if (p.good + p.bad > 200)
+                p.good /= 2, p.bad /= 2;
+    }
+    before = c;
+    const Place *best = Best();
+    if (best && !g_found_said) {
+        std::uintptr_t base = 0;
+        std::size_t size = 0;
+        vhshim_image(&base, &size);
+        g_found_said = true, SHVI_LOG("world effects: the title's own camera is at +%llX (%zu places, right %d times, wrong %d)",
+                                      static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(best->at) - base), g_places.size(), best->good, best->bad);
+    }
+    // A direction with a plain number in it is found everywhere.
+    const bool plain = std::fabs(c.ahead[0]) < 0.02f || std::fabs(c.ahead[1]) < 0.02f || std::fabs(c.ahead[2]) < 1e-3f;
+    if (!best && !plain && c.t - g_looked > (g_looks < 6 ? 500 : 5000)) {
+        g_looked = c.t, ++g_looks;
+        std::erase_if(g_places, [](const Place &p) { return p.bad > 3 && p.good <= 8 * p.bad; });
+        LookFor(c);
+    }
+}
+// The projection kept beside the camera: how far in front of it the picture starts, which depth is counted from, and how
+// wide it sees. A script's camera starts at 0.15 m and the player's at 0.05 m. Beside it is one that starts at 0.01 m,
+// which the title's depth is not drawn with, so of those there the farthest start is the one.
+bool Projection(const Place &p, Camera &c) {
+    const float *f = p.at - std::min<std::ptrdiff_t>(160, p.at - p.first), *end = p.at + std::min<std::ptrdiff_t>(256, p.end - p.at);
+    float near_ = 0, scale[2]{};
+    for (; f < end; ++f) {
+        if (f[11] != -1 || f[1] != 0 || f[2] != 0 || f[3] != 0 || f[4] != 0 || f[6] != 0 || f[7] != 0 || f[12] != 0 || f[13] != 0 || f[15] != 0)
+            continue;
+        if (!(std::fabs(f[10] + 1) < 0.01f && f[14] < -0.002f && f[14] > -2 && -f[14] > near_))
+            continue;
+        if (!(std::fabs(f[0] / c.scale[0] - 1) < 0.25f && std::fabs(f[5] / c.scale[1] - 1) < 0.25f))
+            continue;
+        near_ = -f[14], scale[0] = f[0], scale[1] = f[5];
+    }
+    if (near_ > 0)
+        c.near_ = near_, std::copy_n(scale, 2, c.scale);
+    return near_ > 0;
+}
+// While a frame is recorded: its camera, or the one last told.
+Camera Now(const Camera &told) {
+    std::lock_guard<std::mutex> l(g_places_mu);
+    for (Place &p : g_places)
+        p.taken = Read(p, told, p.held);
+    const Place *best = Best();
+    Camera c = best && best->taken && Same(best->held.at, told.at, 30.0f) ? best->held : told;
+    static float near_ = 0.05f;
+    bool there = best && best->taken && Projection(*best, c);
+    for (const Place &p : g_places)
+        there = there || (p.taken && Same(p.held.ahead, c.ahead, 1e-3f) && Same(p.held.at, c.at, 0.03f) && Projection(p, c));
+    if (there && std::fabs(c.near_ - near_) > 1e-4f) {
+        static int said = 0;
+        if (said++ < 8)
+            SHVI_LOG("world effects: the title's picture starts %.3f m from the camera", c.near_);
+    }
+    near_ = there ? c.near_ : near_, c.near_ = near_;
+    return c;
+}
+void InFrame(std::uintptr_t, const pengvin_pre_upscale_frame_t *frame) {
+    try {
+        const double now = NowMs();
+        EntryP e;
+        {
+            std::lock_guard<std::mutex> l(g_mu);
+            if (g_stop || !frame || g_entries.empty() || now - g_entries.back()->cam.t > kStale)
+                return;
+            e = g_entries.back();
+            if (e->look.words.eye || e->look.words.keep || g_kept)
+                return;
+        }
+        const Camera cam = Now(e->cam);
+        const std::uint32_t w = frame->color_width, h = frame->color_height;
+        std::uint32_t rect[4];
+        if (!Part(*e, cam, w, h, rect))
+            return;
+        const std::uint32_t corners = std::uint32_t(e->all.size());
+        std::uint8_t *to = vyin_memory(frame, corners);
+        if (!to)
+            return;
+        Eye eyes[2];
+        std::uint32_t fresh = 0;
+        {
+            std::lock_guard<std::mutex> l(g_mu);
+            for (int i = 0; i < 2; ++i) {
+                Small &s = g_eye[i].picture;
+                eyes[i] = Eye{{{}, s.cam, s.have, false}, g_eye[i].number};
+                if (s.fresh_inside)
+                    s.fresh_inside = false, fresh |= 2u << i, std::memcpy(to + kViewAt + std::size_t(i) * kViewW * kViewH * 4, s.bytes.data(), s.bytes.size());
+            }
+        }
+        const Small scene{{}, cam, true};
+        Fill(*e, cam, true, w, h, scene, eyes, to);
+        const FxJob job{{rect[0], rect[1], rect[2], rect[3]}, corners, 0, e->look.words.storm_on > 0, fresh, cam.near_};
+        if (!vyin_draw(frame, &job))
+            return;
+        if (!Inside(now)) {
+            static int said = 0;
+            if (said++ < 3)
+                SHVI_LOG("world effects: drawn in the title's own frame, %u x %u", w, h);
+        }
+        g_inside_at = now;
+    } catch (...) {
+        // The pictures laid over the title's go on.
+    }
+}
+
 // On the script tick.
 void Run() {
     if (g_running)
@@ -708,10 +951,20 @@ void Run() {
 }
 }  // namespace
 
+// PengVIn does more work before its upscaler while a hook is there: only while there is something to draw.
+static void Hook(bool on) {
+    const pengvin_world_api_t &world = vyneHost()->world;
+    if (on && !g_hook && world.register_pre_upscale)
+        g_hook = world.register_pre_upscale(world.ctx, InFrame, 0);
+    else if (!on && g_hook)
+        world.unregister_pre_upscale(world.ctx, g_hook), g_hook = 0;
+}
+
 std::uint32_t Submit(const Look *look) {
     if (!g_there)
         return 0;
     if (!look) {
+        Hook(false);
         std::lock_guard<std::mutex> l(g_mu);
         g_entries.clear(), g_cams.clear(), g_kept = g_last = nullptr, g_hold = 0, g_grab.asked = false;
         return 1;
@@ -739,9 +992,12 @@ std::uint32_t Submit(const Look *look) {
     take(e->all, look->all, look->corners / 3 * 3, kMostVerts), take(e->covers, look->all_covers, look->covers / 3 * 3, kMostCovers), take(e->marks, look->all_marks, look->marks, kMostMarks);
     if (e->marks.empty() && !(look->words.portals[0].on > 0) && !(look->words.portals[1].on > 0) && !(look->words.storm_on > 0) && !(look->words.beam_on > 0))
         e->covers.clear();
+    Hook(true);
     e->look.all = nullptr, e->look.all_marks = nullptr, e->look.all_covers = nullptr;
     Camera &c = e->cam;
     c.t = NowMs(), std::copy_n(look->words.camera, 3, c.at), std::copy_n(look->right, 3, c.right), std::copy_n(look->up, 3, c.up), std::copy_n(look->ahead, 3, c.ahead), std::copy_n(look->scale, 2, c.scale);
+    if (!look->words.eye)
+        Told(c);
     {
         std::lock_guard<std::mutex> l(g_mu);
         const Entry *before = g_entries.empty() ? nullptr : g_entries.back().get();
@@ -770,7 +1026,7 @@ std::uint64_t Shown() { return g_shown; }
 
 using namespace shvi::worldfx;
 
-extern "C" std::uint32_t vyne_world(const void *look) {
+extern "C" __attribute__((ms_abi)) std::uint32_t vyne_world(const void *look) {
     std::uint32_t took = 0;
     Guarded([&] { took = Submit(static_cast<const Look *>(look)); });
     return took;
@@ -781,6 +1037,8 @@ extern "C" bool vyne_world_kept() {
     std::lock_guard<std::mutex> l(g_mu);
     return g_kept != nullptr;
 }
+// Whether the effects are drawn in the title's own frame, where its depth hides what is behind something.
+extern "C" bool vyne_world_inside() { return Inside(NowMs()); }
 // From Load: looks for a card that can draw, beside the title's start.
 extern "C" void vyne_world_start() {
     const pengvin_host_api_t *host = vyneHost();
@@ -796,6 +1054,9 @@ extern "C" void vyne_world_start() {
 }
 extern "C" void vyne_world_stop() {
     g_there = false, g_stop = true;
+    if (g_hook)
+        vyneHost()->world.unregister_pre_upscale(vyneHost()->world.ctx, g_hook), g_hook = 0;
+    vyin_stop();
     if (g_provided)
         g_provided = false, gpu().set_external_overlay(gpu().ctx, nullptr, 0), gpu().card_grab_set_notify(gpu().ctx, nullptr, 0);
     {

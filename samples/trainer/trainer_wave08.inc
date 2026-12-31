@@ -363,7 +363,7 @@ bool DvJoin(const Vec3& at) {
     q.handle = static_cast<unsigned>(dvCam_), q.cam = cam;
     return true;
 }
-struct Tornado { bool on = false; Vec3 at{}; float turn = 0, head = 0; std::uint64_t next = 0, fxAt = 0; int fx[10] = {}; } tor_;
+struct Tornado { bool on = false; Vec3 at{}; float turn = 0, head = 0, low = 0; std::uint64_t next = 0, fxAt = 0; int fx[10] = {}; } tor_;
 struct TorThrown { Ref r; std::uint64_t until; };
 std::uint64_t torWind_ = 0;
 std::vector<TorThrown> torOut_; std::vector<Ref> torPeds_, torCars_; std::uint64_t torList_ = 0;
@@ -391,6 +391,12 @@ void TornadoFx(std::uint64_t now, bool off) {
         if (got > 0) tor_.fx[i] = got;
     }
 }
+// The ground near the height the tornado has: not a roof or a truck above it. Only without that, higher up.
+float TornadoLow(const Vec3& at, float none) {
+    float z = 0;
+    if (VgGround(at.x, at.y, at.z + 1.5f, &z) && z > at.z - 12.0f) return z;
+    return VgGround(at.x, at.y, at.z + 6.0f, &z) ? z : none;
+}
 void TornadoTick(std::uint64_t now) {
     const bool on = W8On("w8.tornado") && Valid(ctx_.ped);
     if (!on) {
@@ -402,7 +408,8 @@ void TornadoTick(std::uint64_t now) {
     if (!tor_.on || W8Len(W8Sub(tor_.at, me)) > 220.0f) {
         const Vec3 f = A::GET_ENTITY_FORWARD_VECTOR(ctx_.ped);
         WorldNeeds();
-        tor_.on = true, tor_.at = V(me.x + f.x * 45.0f, me.y + f.y * 45.0f, me.z), tor_.head = W8Rand(0, 6.28f);
+        tor_.on = true, tor_.at = V(me.x + f.x * 45.0f, me.y + f.y * 45.0f, me.z - 1.0f), tor_.head = W8Rand(0, 6.28f);
+        tor_.low = tor_.at.z = TornadoLow(tor_.at, me.z - 1.0f);
     }
     const Feature* s = W8F("w8.tornadopower");
     const float k = static_cast<float>(s ? s->i : 5) / 5.0f, dt = std::clamp(ctx_.dt, 0.0f, 0.1f), reach = 14.0f + 8.0f * k;
@@ -410,7 +417,8 @@ void TornadoTick(std::uint64_t now) {
     const Vec3 home = W8Sub(me, tor_.at);
     if (W8Len(home) > 70.0f) tor_.head = std::atan2(home.y, home.x) + 0.6f;
     tor_.at.x += std::cos(tor_.head) * 6.0f * dt, tor_.at.y += std::sin(tor_.head) * 6.0f * dt;
-    if (now >= tor_.next) { tor_.next = now + 200; float z = 0; if (VgGround(tor_.at.x, tor_.at.y, tor_.at.z + 6.0f, &z)) tor_.at.z += std::clamp(z - tor_.at.z, -2.0f, 2.0f); }
+    if (now >= tor_.next) { tor_.next = now + 200, tor_.low = TornadoLow(tor_.at, me.z - 1.0f); }
+    tor_.at.z += std::clamp(tor_.low - tor_.at.z, -10.0f * dt, 10.0f * dt);
     TornadoFx(now, false);
     if (now >= torList_) { torList_ = now + 250; torPeds_ = Nearby(ctx_, SHVI_ENTITY_PED, 120.0f, true, 160), torCars_ = Nearby(ctx_, SHVI_ENTITY_VEHICLE, 120.0f, true, 120); }
     std::erase_if(torOut_, [&](const TorThrown& t) { return now > t.until; });
@@ -446,11 +454,23 @@ void QuakeCracks(std::uint64_t now, float k) {
         const bool first = qkLine_ && crk_.empty() && crkRun_.empty();
         qkLine_ = now + static_cast<std::uint64_t>(W8Rand(700, 1300) / std::max(0.5f, k));
         const Vec3 f = A::GET_ENTITY_FORWARD_VECTOR(ctx_.ped);
-        const float a = first ? std::atan2(f.y, f.x) : W8Rand(0, 6.283f), d = first ? 12.0f : W8Rand(6.0f, 38.0f), w = first ? a + 1.35f : W8Rand(0, 6.283f), r = W8Rand(2.6f, 3.6f) + 0.7f * k;
+        const float r = W8Rand(2.6f, 3.6f) + 0.7f * k, ahead = std::atan2(f.y, f.x);
         const int n = first ? 7 : 3 + std::rand() % 4;
-        const Vec3 dir = V(std::cos(w), std::sin(w), 0), mid = V(me.x + std::cos(a) * d, me.y + std::sin(a) * d, me.z);
-        Vec3 at{}, up{};
-        if (W8Floor(V(mid.x - dir.x * r * (first ? 6.0f : 1.0f), mid.y - dir.y * r * (first ? 6.0f : 1.0f), me.z), 2.5f, &at, &up) && std::fabs(at.z - me.z) < 7.0f) CrackRun(at, dir, n, r, std::clamp(0.45f + 0.35f * k, 0.5f, 1.2f), 0.0f);
+        // A house, a wall or a drop may be where a crack should begin: then it is tried closer by, or somewhere else.
+        // Most of them open in front of the player, where they are seen.
+        for (int again = 0; again < 6; ++again) {
+            const float back = first ? std::max(0.0f, 6.0f - 1.5f * again) : 1.0f;
+            const float a = first ? ahead : W8Rand(0, 1) < 0.65f ? ahead + W8Rand(-1.1f, 1.1f) : W8Rand(0, 6.283f);
+            const float d = first ? 12.0f - 1.2f * again : W8Rand(5.0f, 30.0f), w = first ? a + (again % 2 ? -1.35f : 1.35f) : W8Rand(0, 6.283f);
+            const Vec3 dir = V(std::cos(w), std::sin(w), 0), mid = V(me.x + std::cos(a) * d, me.y + std::sin(a) * d, me.z);
+            Vec3 at{}, up{}, next{}, nup{};
+            if (!W8Floor(V(mid.x - dir.x * r * back, mid.y - dir.y * r * back, me.z), 2.5f, &at, &up) || std::fabs(at.z - me.z) > 7.0f) continue;
+            // The first two pieces find ground too, so that it does not end where it began.
+            if (!W8Floor(Add(at, Mul(dir, r)), 1.6f, &next, &nup) || std::fabs(next.z - at.z) > r * 0.45f || nup.z < 0.8f) continue;
+            if (!W8Floor(Add(at, Mul(dir, r * 3.0f)), 1.6f, &next, &nup) || std::fabs(next.z - at.z) > r * 0.9f || nup.z < 0.8f) continue;
+            CrackRun(at, dir, n, r, std::clamp(0.45f + 0.35f * k, 0.5f, 1.2f), 0.0f);
+            break;
+        }
     }
     if (now >= qkWall_) {
         qkWall_ = now + 650;
@@ -481,11 +501,30 @@ void QuakeTick(std::uint64_t now) {
 static constexpr float kObHit = 1.4f;
 Vec3 obAt_{}, obN_{}; std::uint64_t obFrom_ = 0; bool obHit_ = false;
 float ObSince(std::uint64_t now) const { return obFrom_ ? static_cast<float>(now - obFrom_) / 1000.0f : -1.0f; }
+// Where a crater or a portal goes: on the ground, or on a wall `wide` metres to each side that stays. A car, a lamp
+// post, a branch or anything else that is thin or can be thrown away takes none; the ground below it does.
+void ObSettle(const Vec3& from, float wide, Vec3* at, Vec3* n) {
+    static const bool can = exists_("START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE") && exists_("GET_SHAPE_TEST_RESULT");
+    const auto stays = [&](const Vec3& p) {
+        const Vec3 d = W8Norm(W8Sub(p, from), Mul(*n, -1.0f));
+        Vec3 h{}, hn{}; Ref what{};
+        return FtLook(from, Add(p, Mul(d, 1.5f)), ctx_.ped, &h, &hn, &what) && !Valid(what) && std::fabs(W8Dot(W8Sub(h, *at), *n)) < 0.35f;
+    };
+    const bool level = n->z > 0.75f;
+    bool ok = !can || stays(*at);
+    if (can && ok && !level) {
+        const Vec3 r = W8Norm(W8Cross(V(0, 0, 1), *n), V(1, 0, 0)), u = W8Cross(*n, r);
+        for (const auto& [x, y] : {std::pair{-wide, 0.0f}, std::pair{wide, 0.0f}, std::pair{0.0f, wide}}) ok = ok && stays(Add(*at, Add(Mul(r, x), Mul(u, y))));
+    }
+    Vec3 g{}, up{};
+    if (!ok && W8Floor(*at, 0.5f, &g, &up)) *at = g, *n = up;
+}
 void OrbitalStrike() {
     const Vec3 cam = A::GET_GAMEPLAY_CAM_COORD(), d = AimDir();
     Vec3 at{}, n{};
     if (obFrom_ && ObSince(GetTickCount64()) < 2.5f) return;
     if (!W8Surface(cam, d, &at, &n)) { WswSay("ORBITAL STRIKE: AIM AT SOMETHING CLOSER", 2500); return; }
+    ObSettle(cam, 1.5f, &at, &n);
     if (W8Len(W8Sub(at, A::GET_ENTITY_COORDS(ctx_.ped, true))) < 9.0f) { WswSay("ORBITAL STRIKE: THAT IS TOO CLOSE TO YOU", 2500); return; }
     WorldNeeds();
     obAt_ = at, obN_ = n, obFrom_ = GetTickCount64(), obHit_ = false;

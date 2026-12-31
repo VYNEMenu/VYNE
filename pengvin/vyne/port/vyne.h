@@ -38,10 +38,11 @@ bool vyne_wants_extra_ticks();
 void vyne_key(std::uint32_t vk, bool down);
 void vyne_overlay(const void *surface);
 // port/worldfx.cpp: the drawn effects. vyne_world is `shvi_world` of the Windows core; `there` says
-// whether this computer can draw them, `kept` whether the picture that hides a portal's look has come.
-std::uint32_t vyne_world(const void *look);
+// whether this computer can draw them, `kept` whether the picture that hides a portal's look has come, `inside` whether they are drawn in the title's own frame.
+__attribute__((ms_abi)) std::uint32_t vyne_world(const void *look);
 bool vyne_world_there();
 bool vyne_world_kept();
+bool vyne_world_inside();
 void vyne_world_start();
 void vyne_world_stop();
 // Rust: VYNE's text with only the letters PengVIn's font has (src/text.rs).

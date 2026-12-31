@@ -163,6 +163,6 @@ std::uint32_t WorldOwnSend(const WorldLook& l, const Vec3& cam, std::uint64_t no
     put(o.right, woCam_.right), put(o.up, woCam_.up), put(o.ahead, woCam_.ahead), o.scale[0] = woCam_.sx, o.scale[1] = woCam_.sy;
     std::copy_n(woFar_, 2, o.portal_far), std::copy_n(woGround_, 2, o.portal_ground), std::copy_n(woPortal_, 2, o.portal_see), std::copy_n(woStorm_, 4, o.storm_see), std::copy_n(woBeam_, 4, o.beam_see);
     const float k = 1.7778f * woCam_.sx / woCam_.sy;
-    if (!On263("leo.hidehud")) o.map[0] = 0.012f * k, o.map[1] = 0.70f, o.map[2] = 0.165f * k, o.map[3] = 0.98f;
+    if (!On263("leo.hidehud")) o.map[0] = 0.012f * k, o.map[1] = 0.81f, o.map[2] = 0.176f * k, o.map[3] = 0.98f;
     return WorldOwn()(&o);
 }
