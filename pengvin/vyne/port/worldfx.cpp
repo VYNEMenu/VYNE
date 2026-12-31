@@ -50,6 +50,8 @@ constexpr std::uint32_t kMostVerts = 450000, kMostCovers = 300000, kMostMarks = 
 constexpr int kStrips = 512, kSlots = 3;
 constexpr double kStale = 350.0;            // a picture this old is not shown: the title is paused or loading
 constexpr std::uint32_t kMostRows = 1080;   // an effect is drawn at most this high and scaled up
+constexpr std::uint32_t kLeastRows = 480;   // and at least this high on a card that is slow or busy
+constexpr double kOld = 900.0;              // a picture that came late is shown up to this age
 // src/worldfx.rs
 constexpr std::uint32_t kSceneW = 320, kSceneH = 180, kViewW = 1024, kViewH = 576;
 constexpr std::size_t kMarksAt = 4096, kSceneAt = kMarksAt + 64 * 64, kViewAt = kSceneAt + kSceneW * kSceneH * 4,
@@ -64,6 +66,7 @@ struct Picture {
     std::uint64_t number = 0;
     std::uint32_t w = 0, h = 0;
     float place[4]{0, 0, 1, 1};
+    Camera cam;
     std::vector<std::uint8_t> bytes;
 };
 struct Entry {
@@ -175,8 +178,11 @@ double g_scene_at = 0, g_said_at = 0;
 bool g_ready = false;                               // a picture was read back
 Small g_scene; Eye g_eye[2];
 std::shared_ptr<Picture> g_kept; int g_hold = 0;
+std::shared_ptr<Picture> g_last;                    // the newest finished
+double g_took = 0; int g_since = 0;                 // how long a picture takes, in milliseconds
+std::uint32_t g_rows = kMostRows;
 std::shared_ptr<Picture> g_out;                     // PengVIn copies it after Provide returned
-struct Drawn { int slot; void *waiter; EntryP entry; std::uint32_t rect[4], w, h; };
+struct Drawn { int slot; void *waiter; EntryP entry; std::uint32_t rect[4], w, h; double from; };
 std::deque<Drawn> g_drawn;
 bool g_busy[kSlots]{};
 bool g_running = false, g_provided = false;
@@ -374,13 +380,23 @@ bool Give(const std::shared_ptr<Picture> &p, pengvin_external_overlay_frame_t *o
     std::copy_n(p->place, 4, out->placement);
     return true;
 }
+// A picture drawn for another tick, moved to where its middle is seen from `cam`.
+bool GiveMoved(const std::shared_ptr<Picture> &p, const Camera &cam, pengvin_external_overlay_frame_t *out) {
+    const float z = Dot(p->cam.ahead, cam.ahead);
+    if (z < 0.5f)
+        return false;
+    const float x = 0.5f * cam.scale[0] * Dot(p->cam.ahead, cam.right) / z, y = -0.5f * cam.scale[1] * Dot(p->cam.ahead, cam.up) / z;
+    Give(p, out);
+    out->placement[0] += x, out->placement[2] += x, out->placement[1] += y, out->placement[3] += y;
+    return true;
+}
 bool Show(std::uint32_t w, std::uint32_t h, pengvin_external_overlay_frame_t *out) {
     const double now = NowMs();
     std::lock_guard<std::mutex> l(g_mu);
     if (g_stop || g_entries.empty())
         return false;
     if (w != g_screenW || h != g_screenH) {
-        g_screenW = w, g_screenH = h, g_delay.have = false, g_kept = nullptr;
+        g_screenW = w, g_screenH = h, g_delay.have = false, g_kept = g_last = nullptr;
         g_wake.notify_one();
     }
     const EntryP e = Choose(now);
@@ -419,11 +435,16 @@ bool Show(std::uint32_t w, std::uint32_t h, pengvin_external_overlay_frame_t *ou
     if (eye >= 0 || e->nothing)
         return false;
     // Not drawn in time: the one before it is nearest to it.
-    std::shared_ptr<Picture> p = e->picture;
+    if (e->picture)
+        return Give(e->picture, out);
+    std::shared_ptr<Picture> p;
     for (auto i = g_entries.rbegin(); !p && i != g_entries.rend(); ++i)
         if ((*i)->seq < e->seq && e->seq - (*i)->seq <= 4 && !(*i)->look.words.eye)
             p = (*i)->picture;
-    return p && Give(p, out);
+    // A card with much to do is later than that. A late picture is better than none.
+    if (!p && g_last && now - g_last->cam.t < kOld)
+        p = g_last;
+    return p && GiveMoved(p, e->cam, out);
 }
 bool Provide(std::uintptr_t, std::uint32_t w, std::uint32_t h, pengvin_external_overlay_frame_t *out) {
     try {
@@ -554,7 +575,9 @@ void Drawer() {
         EntryP e;
         int slot = -1;
         const auto next = [&] {
-            slot = int(std::find(g_busy, g_busy + kSlots, false) - g_busy);
+            // One at a time on a slow card: more would only make each of them later.
+            const int many = g_took > 40 ? 1 : g_took > 20 ? 2 : kSlots;
+            slot = std::count(g_busy, g_busy + kSlots, true) < many ? int(std::find(g_busy, g_busy + kSlots, false) - g_busy) : kSlots;
             e = !g_entries.empty() && !g_entries.back()->taken && g_screenW ? g_entries.back() : nullptr;
             return g_stop || (e && slot < kSlots);
         };
@@ -568,7 +591,7 @@ void Drawer() {
         e->taken = true;
         if (e->look.words.eye)
             continue;
-        const std::uint32_t th = std::min(g_screenH, kMostRows), tw = std::max(1u, std::uint32_t(std::lround(double(g_screenW) * th / g_screenH)));
+        const std::uint32_t th = std::min(g_screenH, g_rows), tw = std::max(1u, std::uint32_t(std::lround(double(g_screenW) * th / g_screenH)));
         std::uint32_t rect[4];
         if (!Part(*e, tw, th, rect)) {
             e->nothing = true;
@@ -587,6 +610,7 @@ void Drawer() {
             eyes[i] = fresh_eye[i] ? g_eye[i] : Eye{{{}, g_eye[i].picture.cam, g_eye[i].picture.have, false}, g_eye[i].number}, g_eye[i].picture.fresh = false;
         g_scene.fresh = false, g_busy[slot] = true, resting = false;
         l.unlock();
+        const double from = NowMs();
         void *waiter = nullptr;
         const std::uint32_t corners = std::uint32_t(e->all.size()), covers = std::uint32_t(e->covers.size());
         std::uint8_t *to = vyfx_memory(r.at, std::uint32_t(slot), w, h, corners + covers, said, sizeof said);
@@ -612,7 +636,7 @@ void Drawer() {
             l.lock();
             break;
         }
-        g_drawn.push_back({slot, waiter, e, {rect[0], rect[1], rect[2], rect[3]}, w, h});
+        g_drawn.push_back({slot, waiter, e, {rect[0], rect[1], rect[2], rect[3]}, w, h, from});
         g_waiting.notify_one();
     }
     l.unlock();
@@ -646,7 +670,20 @@ void Finisher() {
         }
         l.lock();
         if (from)
-            p->number = ++g_number, d.entry->picture = std::move(p);
+            p->number = ++g_number, p->cam = d.entry->cam, g_last = p, d.entry->picture = std::move(p);
+        // The first ones wait for the card to get ready.
+        if (from && ++g_since > 4) {
+            g_took = g_since == 5 ? NowMs() - d.from : g_took + (NowMs() - d.from - g_took) * 0.15;
+            const std::uint32_t rows = g_since > 12 && g_took > 30    ? std::max(kLeastRows, std::min(g_rows, g_screenH) * 3 / 4)
+                                       : g_since > 240 && g_took < 7 ? std::min(kMostRows, g_rows * 4 / 3)
+                                                                     : g_rows;
+            if (rows != g_rows && (rows > g_rows || rows < g_screenH)) {
+                static int said = 0;
+                if (++said <= 6)
+                    SHVI_LOG("world effects: a picture takes %.0f ms, so they are drawn %u rows high", g_took, rows);
+                g_rows = rows, g_since = 0;
+            }
+        }
         g_busy[d.slot] = false;
         g_wake.notify_all();
         if (!from) {
@@ -676,7 +713,7 @@ std::uint32_t Submit(const Look *look) {
         return 0;
     if (!look) {
         std::lock_guard<std::mutex> l(g_mu);
-        g_entries.clear(), g_cams.clear(), g_kept = nullptr, g_hold = 0, g_grab.asked = false;
+        g_entries.clear(), g_cams.clear(), g_kept = g_last = nullptr, g_hold = 0, g_grab.asked = false;
         return 1;
     }
     if (look->size != sizeof(Look) || !(look->scale[0] > 0.05f) || !(look->scale[1] > 0.05f))

@@ -770,7 +770,7 @@ pub struct Waiter {
 impl Waiter {
     /// The finished picture's bytes, valid until the slot draws again.
     pub fn wait(&self) -> Res<*const u8> {
-        unsafe { self.device.wait_for_fences(&[self.fence], true, 2_000_000_000) }.map_err(why("the card did not finish"))?;
+        unsafe { self.device.wait_for_fences(&[self.fence], true, 10_000_000_000) }.map_err(why("the card did not finish"))?;
         Ok(self.at)
     }
 }

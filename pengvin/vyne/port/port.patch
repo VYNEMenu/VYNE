@@ -3511,14 +3511,19 @@
 -}
 --- a/samples/trainer/trainer_worldown.inc
 +++ b/samples/trainer/trainer_worldown.inc
-@@ -4,8 +4,8 @@
+@@ -2,10 +2,12 @@
+     std::uint32_t size, corners, marks, covers; const pedmesh::WorldVert* all; const WorldMark* all_marks; const pedmesh::WorldVert* all_covers;
+     float right[3], up[3], ahead[3], scale[2], portal_far[2], portal_ground[2], portal_see[2], storm_see[4], beam_see[4], map[4]; WorldWords words;
  };
- using WorldOwnFn = std::uint32_t (__fastcall*)(const WorldOwnLook*);
+-using WorldOwnFn = std::uint32_t (__fastcall*)(const WorldOwnLook*);
++using WorldOwnFn = std::uint32_t (*)(const WorldOwnLook*);
  static WorldOwnFn WorldOwn() {
 -    static const WorldOwnFn fn = [] { const HMODULE m = GetModuleHandleW(L"shvi_core.dll"); return reinterpret_cast<WorldOwnFn>(m ? GetProcAddress(m, "shvi_world") : nullptr); }();
 -    return fn;
-+    // port/worldfx.cpp. Asked anew each time: it may find no card, or stop.
-+    return vyne_world_there() ? reinterpret_cast<WorldOwnFn>(&vyne_world) : nullptr;
++    // port/worldfx.cpp. Asked anew each time: it may find no card, or stop. No cast: the port's own
++    // functions are not __fastcall, and a cast would hide it.
++    static const WorldOwnFn fn = [](const WorldOwnLook* l) { return vyne_world(l); };
++    return vyne_world_there() ? fn : nullptr;
  }
  struct WoCam { bool there = false; Vec3 right{}, up{}, ahead{}; float sx = 1, sy = 1; } woCam_;
  static bool WoSpot(const Vec3& p, float* x, float* y) {
