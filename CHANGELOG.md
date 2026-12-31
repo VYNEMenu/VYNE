@@ -1,5 +1,49 @@
 # Changelog
 
+## 1.0.6
+
+*New*
+- **Teleports**: every place in one list, with a search and a category you change with Left and Right. **Teleport to mission marker** is new too, and both have an automatic switch in **Quick**.
+- **Your own scripts**: write a small Lua file and it gets its own rows in the menu, also on the main tabs. See the [addon guide](docs/addons.md). Two examples are included.
+- **Throw your gun** with G (switch it on first) and it comes back to your hand.
+- **Portal gun**: a blue and an orange portal. Walk or drive in one and you come out of the other.
+- **Pets**: call one of 25, tell it to follow, sit, stay or attack. They defend you.
+- **Tornado, earthquake and orbital strike**, each with its own strength.
+- **Bank vaults** open when you come near, with a switch for no alarm.
+- **Water, sky and sun colours** in Weather. They are off until you pick one.
+- **Street names**: shows the street you are on.
+- **Always know safe codes** (Player Mods).
+- **Arrows on the road** to your waypoint, from [Route Arrows](https://github.com/SpysyWeeb/route-arrows) by SpysyWeeb.
+- **Driving cameras** (10 of them), **No idle camera** and **Vehicle size**.
+- **Autopilot speed**, and a switch to skip red lights and overtake.
+- **Focus vision**: people glow through walls, with your own colours for people, police, enemies and players. It takes the place of the old body highlight.
+- **World gravity** is on the World page.
+- The glow, the cracks, the portals, the beam and the tornado are smooth and have real depth, and VYNE draws them itself: Larp, Vodka, LMB and Warp do not have to know them.
+
+*Changed*
+- Every button has a small Enter sign.
+- **Left and Right change the category** from every row of a list, so you don't have to go back up.
+- **Fast shooting** throws grenades, molotovs and other throwables at once, and you see the real one fly.
+- Cars load in the background, so a car that is not ready does not stop the menu.
+- The time rows follow the game's clock.
+- The map pages are one page, **IPL Menu**, and the places are together under **Teleports**.
+- The EXPERIMENTAL badge is gone from things that are known to work.
+
+*Fixed*
+- Car jump moved the car backwards, and horn boost could stop it.
+- `delveh` did not always take the car you were in.
+- Unique guns can be changed in the gun shop, with their attachments. Parts only go on when you press them, not when you pass over them.
+
+*Removed*
+- Superman fly, vehicle convoy, the Trains page, saved position slots (use Saved locations), explosive and fire bullets, tranquilizer rounds, weapon look and dirt, and the Weapon editor page. The Gun Editor stays.
+
+*Good to know*
+- VYNE draws the Focus vision glow, the cracks in the ground, the portals, the orbital beam and the tornado itself, so they do not need a special build on Windows. The first time takes a few seconds. This is new and not yet tried in the game on every build: tell us if something looks wrong on yours. On **Linux** (PengVIn) they cannot be drawn yet.
+- Many of the new features have not been tried on every build. Tell us in the [issues](https://github.com/VYNEMenu/VYNE/issues) what does not work.
+
+*Linux*
+- Port 1.0.6-pengvin.1 with all of the above except the arrows on the road and the drawn effects (glow, cracks, look of the portals, beam and funnel). It is tested outside the game only.
+
 ## 1.0.5
 
 *New*

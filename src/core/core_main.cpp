@@ -8,6 +8,7 @@
 #include "log.h"
 #include "online_guard.h"
 #include "overlay_d3d12.h"
+#include "worldfx.h"
 #include "overlay_drawlist.h"
 #include "shvi/shvi.h"
 
@@ -618,6 +619,7 @@ extern "C" __declspec(dllexport) int shvi_core_start() {
 
 static void* g_titleBase = nullptr;
 static std::uint64_t g_titleSize = 0;
+extern "C" __declspec(dllexport) std::uint32_t __cdecl shvi_world(const shvi::worldfx::Look* look) { return shvi::worldfx::Submit(look); }
 extern "C" __declspec(dllexport) void* __cdecl shvi_title_base(std::uint64_t* size) {
     if (size) *size = g_titleSize;
     return g_titleBase;

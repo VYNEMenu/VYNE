@@ -307,18 +307,19 @@ void GsWrapStep(std::uint64_t now) {
         int asked = 0;
         for (const std::uint32_t p : w.want) {
             if (kid(p) || w.tries >= 4) continue;
-            if (w.tries < 2) vicat::GiveItem(base, p, 1);
-            else {
-                std::uint32_t slot = GfSlotOf(p);
+            const std::uint32_t slot = GfSlotOf(p);
                 unsigned long long under[2];
                 std::memcpy(under, plain->guid, 16);
-                if (slot) vicat::InvAddAt(base, inv, p, under, slot, 1);
-            }
+            const bool named = w.tries < 2 && slot;
+            const int rc = named ? vicat::InvAddAt(base, inv, p, under, slot, 1) : vicat::GiveItem(base, p, 1);
+            static int said = 0;
+            if (said < 150) { ++said; char t[140]; std::snprintf(t, sizeof(t), "trainer: gun shop: %08X part %08X for place %08X: %s -> %d", w.gun, p, slot, named ? "put under this gun" : "given", rc); Log(t); }
             ++asked;
         }
         if (asked) { ++w.tries, w.at = now + 400; return; }
         w.step = 1;
     }
+    if (w.step == 1) for (const std::uint32_t p : w.want) if (!kid(p)) { char t[120]; std::snprintf(t, sizeof(t), "trainer: gun shop: %08X did not take part %08X (place %08X)", w.gun, p, GfSlotOf(p)); Log(t); }
     if (std::none_of(w.pick.begin(), w.pick.end(), [&](std::uint32_t p) { return kid(p) != nullptr; })) {
         std::snprintf(b, sizeof(b), "trainer: gun shop: %08X does not come onto %08X", w.item, w.gun); Log(b); WswSay("THIS DOES NOT FIT THIS GUN", 3000); w.at = 0; return;
     }
@@ -531,7 +532,7 @@ void GunShopWatch(std::uint64_t now) {
             if (g) s = GsInside(n.raw, *g);
             if (s.rare) { const SvKid* k = GcKit(*g, s.rare); p.item = s.rare, p.worn = k && k->worn != 0; }
             else if (g && s.plain && s.parts.empty()) { const SvKid* k = GcKit(*g, s.plain); p.item = s.plain, p.plain = true, p.worn = k && k->worn != 0; }
-            else if (g && !n.kind) GsPartPress(now, inv, *g, s, gsMouse_, 900);
+            else if (g && (!n.kind || (n.kind != 1 && GsWearsRare(*g)))) GsPartPress(now, inv, *g, s, gsMouse_, 900);
             char in[90]; std::snprintf(in, sizeof(in), "; in it: unique %08X, look %08X, %zu parts", s.rare, s.plain, s.parts.size()); gsMarkRaw_ += in;
             char b[330]; std::snprintf(b, sizeof(b), "trainer: gun shop: pressed on %08X for %08X%s (%s)", n.raw, n.gun, p.plain ? ", a regular look" : p.item ? p.worn ? ", a unique it already wears" : ", a unique" : "", gsMarkRaw_.c_str()); if (gsRawSaid_ < 200) ++gsRawSaid_, Log(b);
             if (gsPress_.at && gsPress_.item && gsPress_.item == p.item && gsPress_.copy == p.copy) gsPress_.again = true;

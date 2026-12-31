@@ -189,6 +189,23 @@ void ForLookAdd(unsigned item) {
     if (MechShade* s = ShadeOf(slot)) s->part = item, s->at = GetTickCount64(), s->tries = 0;
     else if (other) g_shade.push_back({slot, item, GetTickCount64(), 0});
 }
+bool ForGunLook(unsigned part, unsigned* back, bool on) {
+    static std::atomic<unsigned> lost{0};
+    static std::atomic<unsigned long long> lostAt{0};
+    *back = 0;
+    if (!part || MechIsMax(part) || !MechLooks()) return false;
+    const unsigned slot = MechPartSlotSeh(part);
+    const int tab = slot ? ForTabOf(slot) : -1;
+    if (tab < 0 || wardtabs::kForTabs[tab].group != 5) return false;
+    const unsigned kept = MechKeptAt(slot);
+    if (part == kept || !MechForeignFast(g_keptEnt, part)) {
+        if (part == kept) lost.store(on ? 0 : part), lostAt.store(GetTickCount64());
+        return false;
+    }
+    ShadeSet(slot, kept);
+    if (on && kept && lost.load() == kept && GetTickCount64() - lostAt.load() < 200) *back = kept, lost.store(0);
+    return true;
+}
 bool MechRealSeh(unsigned ent, unsigned slot, unsigned* out, int most, int* n) {
     __try {
         *n = 0;

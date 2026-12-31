@@ -2,13 +2,13 @@
 
 <p align="center"><img src="images/weapons.png" alt="The Weapons page in VYNE" width="380"></p>
 
-**On this page:** [Ammo, damage and explosions](#ammo-damage-and-explosions) · [Weapon Spawner](#weapon-spawner) · [My own guns](#my-own-guns) · [Gun shop](#gun-shop) · [Weapon editor](#weapon-editor) · [Gun Editor](#gun-editor) · [Saved loadouts](#saved-loadouts)
+**On this page:** [Ammo, damage and explosions](#ammo-damage-and-explosions) · [Weapon Spawner](#weapon-spawner) · [My own guns](#my-own-guns) · [Gun shop](#gun-shop) · [Gun Editor](#gun-editor) · [Throw & portals](#throw--portals) · [Saved loadouts](#saved-loadouts)
 
 ## Ammo, damage and explosions
 
 - **Infinite ammo**: no reload
 - **Full Auto**: hold the shoot button, any gun, throwables too
-- **Fast shooting**: also throws grenades and other throwables quickly
+- **Fast shooting**: also throws grenades and other throwables at once
 - **Fast shooting: speed**: 1 normal, 20 instant (1 to 20)
 - **Keep current weapon full**
 - **Ammo type**: Normal bullets, Explosions, Cars (the one picked in Vehicle Spawner), Fire where it lands, Lightning gun, Flamethrower, Fireballs, Rockets, Fireworks, Flashbangs, Smoke
@@ -22,21 +22,13 @@
 - **Telekinesis**: unarmed: aim lifts a person, attack pops their head. A helmet comes off first
 - **Telekinesis: launch them instead of the head**
 - **Telekinesis: people nearby are not scared**
-- **Explosive bullets**: the game's own
-- **Fire bullets**: the game's own
 - **Explosive punches**
 - **One-hit kill**
 - **Your damage**: 1 = normal (0.1 to 10)
-- **Tranquilizer rounds**: shooting someone makes them give up
 - **Full-body dismemberment**: guns take off arms and legs, not just heads
-- **Weapons never get dirty or worn**
 - **Refill current weapon**
 - **Give all max ammo**
 - **Remove all ammo**
-- **Clean my weapons**
-- **Weapon look: soot**: 0 to 1
-- **Weapon look: dirt**: 0 to 1
-- **Weapon look: rust**: 0 to 1
 
 ## Weapon Spawner
 
@@ -68,18 +60,23 @@ Everything is free, and every gun can be changed without buying it first.
 - Every part, skin and unique is unlocked while the shop is open
 - What you pick stays on your gun when you go back and when you leave the shop
 
-## Weapon editor
-
-- **Headshot damage you take**: 1 = normal (0 to 5)
-- **Enemy melee damage**: 1 = normal (0 to 5)
-- **Shooting speed**: 100 = normal (10 to 1000)
-- **Accuracy**: in percent (0 to 100)
-
 ## Gun Editor
 
 Edits the gun in your hands. The tabs are the parts that fit that gun, such as barrels, sights, magazines and skins. Press a part to put it on, press it again to take it off.
 
 - **Parts from uniques**: pick a unique version of the gun in your hands, then put on single parts of it or all of them. **Back to my own parts** undoes it
+
+## Throw & portals
+
+- **Throw the gun in your hands**
+- **Throw it with G**: G again calls it back
+- **After the throw**: it comes back to your hand, or stays there until you get it
+- **Portal gun**: shoot twice, blue then orange. What goes in one comes out of the other
+- **Put the blue portal where you look**
+- **Put the orange portal where you look**
+- **Remove both portals**
+
+VYNE draws the Focus vision glow, the cracks in the ground, the portals, the orbital beam and the tornado itself, so they do not need a special build on Windows. The first time takes a few seconds. This is new and not yet tried in the game on every build: tell us if something looks wrong on yours. On **Linux** (PengVIn) they cannot be drawn yet.
 
 ## Saved loadouts
 

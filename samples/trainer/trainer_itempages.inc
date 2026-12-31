@@ -877,6 +877,7 @@ void ItemPages(shvi::ui::Menu& menu) {
     if (!lp_[LP_ITEM].page) return;
     rmPage_[1] = &menu.AddPage("Remove items");
     holdPage_ = &menu.AddPage("Hold in your hands");
+    holdPage_->shelf = true;
     RemoveRow(*holdPage_);
     holdPage_->Button("Put it down", [this] { HoldDown(); }).Hint("Lets go of what you are holding").Id("row:hold.down");
     holdPage_->Section("Holding position");
@@ -888,7 +889,7 @@ void ItemPages(shvi::ui::Menu& menu) {
     for (const auto& r : item_cat::kItems) if (r.cat == 8 || (r.cat == 9 && ItHoldable(r.id))) HoldRowAdd(*holdPage_, r);
     for (int c = 0; c < item_cat::kCatN; ++c) {
         shvi::ui::Page& p = menu.AddPage(item_cat::kCats[c]);
-        itemCat_[c] = &p;
+        itemCat_[c] = &p, p.shelf = true;
         if (c != 15 && c != 12 && c != 13) p.Button("Give me one of each I don't have", [this, c] { ItAll(c); }).Hint("Asks twice, because it stays in your save");
         if (c == 12) {
             p.Choice("Enter puts it", &animalTo_, AnimalToNames(), [] {}).Hint("In your hands: a dead one appears and you carry it. Some are too big for that and stay on the ground. In your last vehicle: as many as the amount says").Id("row:animal.to");

@@ -53,17 +53,20 @@
 
 ## ESP and crosshair
 
-- **ESP: highlight bodies**
-- **ESP: highlight colour**: Cyan, White, Green, Red, Purple, Gold
-- **ESP: highlight shows**: All the time (through walls too), Only when you can see them, Only behind walls
-- **ESP: highlight who**: Everyone, Police, hostile and players
-- **ESP: highlight strength**: Normal, Light, Strong
+- **Focus vision: people glow through walls**
+- **Focus vision: colours**: one for people, police, people who attack you and players
+- **Focus vision: glow**: Normal, Light, Strong
+- **Focus vision: inside of the body**: A little, Nothing, only the outline, Strong
+- **Focus vision: when**: All the time (through walls too), Only when you can see them, Only behind walls
+- **Focus vision: who**: Everyone, Police, hostile and players
 - **ESP: name card above heads**
 - **ESP: health bar**
 - **ESP: weapon in their hands**
 - **ESP: relation to you**
 - **ESP: range**: in metres (10 to 300)
 - **ESP: most name cards**: 1 to 120
+
+VYNE draws the Focus vision glow, the cracks in the ground, the portals, the orbital beam and the tornado itself, so they do not need a special build on Windows. The first time takes a few seconds. This is new and not yet tried in the game on every build: tell us if something looks wrong on yours. On **Linux** (PengVIn) they cannot be drawn yet.
 
 ## Screen and sound
 
@@ -88,10 +91,18 @@
 
 ## Addons
 
-Other mods next to VYNE: what is there, what runs, and a switch for each. Windows only.
+Other mods next to VYNE: what is there, what runs, and a switch for each. The list of mods is for Windows only.
 
 - **Open the addons folder**: put `.asi` files in here and VYNE starts them with the game. Files made for VISE go in VISE's own folder
 - It also lists the plugins and scripts of VISE, and `.asi` files next to the game
+
+### Scripts
+
+Your own rows in the menu, written in Lua. The [addon guide](addons.md) explains how. Works on Linux too.
+
+- **A page for each script**, with a switch to turn it off
+- **Open the scripts folder**: Windows only
+- **Read all scripts again**: not needed after saving a file, a changed script is read again by itself
 
 ---
 

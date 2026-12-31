@@ -360,7 +360,52 @@ unsigned long long ZoomStep(void* cam) {
     zoomhook::steps.fetch_add(1);
     return r;
 }
+void DvMove(void* cam) {
+    auto& s = wardhook::dvStep;
+    std::unique_lock<std::mutex> l(s.mu, std::try_to_lock);
+    const auto resolve = wardhook::fcStep.resolve;
+    if (!l.owns_lock() || s.cam.load() != cam || !s.car || GetTickCount64() > s.until || !resolve || resolve(s.handle.load()) != cam) return;
+    float m[16];
+    if (!vicat::QuietRead(m, s.car + 0x40, sizeof(m))) return;
+    for (int r = 0; r < 3; ++r) { const float n = m[r * 4] * m[r * 4] + m[r * 4 + 1] * m[r * 4 + 1] + m[r * 4 + 2] * m[r * 4 + 2]; if (!(n > 0.9f && n < 1.1f)) return; }
+    std::int16_t tile[2]; std::memcpy(tile, m + 15, 4);
+    const double at[3] = {m[12] + tile[0] * 32.0, m[13] + tile[1] * 32.0, m[14]};
+    LARGE_INTEGER now, hz; QueryPerformanceCounter(&now), QueryPerformanceFrequency(&hz);
+    const double dt = s.last ? std::clamp(static_cast<double>(now.QuadPart - s.last) / static_cast<double>(hz.QuadPart), 0.0, 0.1) : 0.0;
+    s.last = now.QuadPart;
+    double pos[3], to[3];
+    float ax[12];
+    std::memcpy(ax, static_cast<unsigned char*>(cam) + 0x20, 48);
+    const auto norm = [](double* v) { const double n = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); if (n < 1e-5) return false; for (int i = 0; i < 3; ++i) v[i] /= n; return true; };
+    if (s.ease <= 0.0f) {
+        for (int i = 0; i < 3; ++i) pos[i] = at[i] + m[i] * s.side - m[4 + i] * s.back + m[8 + i] * s.up, to[i] = at[i] + m[i] * s.lookSide + m[4 + i] * s.ahead + m[8 + i] * s.look;
+        double d[3] = {to[0] - pos[0], to[1] - pos[1], to[2] - pos[2]};
+        if (!norm(d)) return;
+        double r[3] = {d[1] * m[10] - d[2] * m[9], d[2] * m[8] - d[0] * m[10], d[0] * m[9] - d[1] * m[8]};
+        if (!norm(r)) return;
+        const double u[3] = {r[1] * d[2] - r[2] * d[1], r[2] * d[0] - r[0] * d[2], r[0] * d[1] - r[1] * d[0]};
+        for (int i = 0; i < 3; ++i) ax[i] = static_cast<float>(r[i]), ax[4 + i] = static_cast<float>(d[i]), ax[8 + i] = static_cast<float>(u[i]);
+    } else {
+        const double n = std::max(0.01, std::sqrt(static_cast<double>(m[4]) * m[4] + static_cast<double>(m[5]) * m[5])), fx = m[4] / n, fy = m[5] / n;
+        const double want[3] = {-fx * s.back + fy * s.side, -fy * s.back - fx * s.side, s.up}, a = s.fresh ? 1.0 : 1.0 - std::exp(-static_cast<double>(s.ease) * dt);
+        s.fresh = false;
+        for (int i = 0; i < 3; ++i) s.off[i] += (want[i] - s.off[i]) * a, pos[i] = at[i] + s.off[i];
+        pos[2] = std::max(pos[2], static_cast<double>(s.floor));
+        to[0] = at[0] + fx * s.ahead, to[1] = at[1] + fy * s.ahead, to[2] = at[2] + s.look;
+        double d[3] = {to[0] - pos[0], to[1] - pos[1], to[2] - pos[2]};
+        if (!norm(d)) return;
+        wardhook::FcAxes(std::asin(std::clamp(d[2], -1.0, 1.0)), 0.0, s.above ? std::atan2(-fx, fy) : std::atan2(-d[0], d[1]), ax);
+    }
+    for (int i = 0; i < 3; ++i) if (!std::isfinite(pos[i]) || std::fabs(pos[i]) > 60000.0 || !std::isfinite(ax[i] + ax[4 + i] + ax[8 + i])) return;
+    const std::int16_t q[2] = {static_cast<std::int16_t>(pos[0] / 32.0), static_cast<std::int16_t>(pos[1] / 32.0)};
+    alignas(16) float p[4] = {static_cast<float>(pos[0] - q[0] * 32.0), static_cast<float>(pos[1] - q[1] * 32.0), static_cast<float>(pos[2]), 0.0f};
+    std::memcpy(p + 3, q, 4);
+    float* side = reinterpret_cast<float*>(static_cast<unsigned char*>(cam) + 0x20);
+    std::memcpy(side, ax, 48), std::memcpy(side + 12, p, 16);
+    s.seen = GetTickCount64(), s.steps.fetch_add(1);
+}
 unsigned long long FcCamStep(void* cam) {
+    if (cam && cam == wardhook::dvStep.cam.load(std::memory_order_relaxed)) DvMove(cam);
     if (cam && cam == wardhook::fcStep.cam.load(std::memory_order_relaxed)) FcMove(cam);
     return g_fcStepOrig(cam);
 }

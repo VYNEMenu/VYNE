@@ -1012,35 +1012,50 @@ void FaTick() {
 }
 std::uint64_t ftHeld_ = 0, ftThrow_ = 0, ftNext_ = 0, ftLast_ = 0;
 int ftOut_ = 0, ftAmmo_ = -1, ftN_ = 0, ftMs_ = 0, ftAsked_ = 0, ftWait_ = 0, ftSeen_ = 0;
-bool ftPosted_ = false, ftShot_ = false, ftBlock_ = false, ftBad_ = false, ftQuick_ = false;
+bool ftPosted_ = false, ftShot_ = false, ftBlock_ = false, ftQuick_ = false;
+std::uint64_t ftBadAt_ = 0;
+std::vector<std::uint32_t> ftBad_;
+int ftMade0_ = 0, ftCame0_ = 0, ftLost0_ = 0; std::uint32_t ftGun_ = 0;
 static bool FtUp(std::uint64_t held) { return held >= 250 && (held - 250) % 200 < 100; }   // a short press stays one normal throw
-static int FtGap(float slider) { return std::clamp(static_cast<int>(450.0f / mny::FastTimes(slider)), 60, 450); }   // ms between two throws while held; the first one is at once
+static int FtGap(float slider) { return std::clamp(static_cast<int>(300.0f / mny::FastTimes(slider)), 50, 300); }
 void FtInstant(std::uint64_t now, std::uint32_t gun, std::uint32_t type, int have, bool freeAmmo) {
+    if (gun != ftGun_) ftGun_ = gun, ftWait_ = 0, ftMade0_ = ftSeen_ = throwhook::made.load(), ftCame0_ = throwhook::came.load(), ftLost0_ = throwhook::lost.load();
     const int made = throwhook::made.load();
-    if (made != ftSeen_) ftWait_ = std::max(0, ftWait_ - (made - ftSeen_)), ftSeen_ = made;
+    if (made != ftSeen_) {
+        if (!freeAmmo) have = std::max(0, have - (made - ftSeen_)), A::SET_PED_AMMO_BY_TYPE(ctx_.ped, type, have, 0);
+        ftWait_ = std::max(0, ftWait_ - (made - ftSeen_)), ftSeen_ = made;
+    }
     if (ftWait_ >= 6) {
         if (now < ftLast_ + 1500) return;
-        if (!made) {
-            ftBad_ = true;
-            if (!freeAmmo) A::SET_PED_AMMO_BY_TYPE(ctx_.ped, type, have + ftWait_, 0);
-            Log("trainer: instant throwing: nothing arrived after 6 tries, back to throwing by hand");
+        if (made == ftMade0_) {
+            ftBad_.push_back(gun), ftBadAt_ = now;
+            char b[230]; std::snprintf(b, sizeof(b), "trainer: instant throwing: %08X: none of 6 arrived (the game answered %d, dropped %d, refused %d, not live %d), this one goes back to throwing by hand", gun, throwhook::came.load() - ftCame0_, throwhook::lost.load() - ftLost0_, throwhook::refused.load(), throwhook::dud.load()); Log(b);
+            ftWait_ = 0;
             return;
         }
-        ftWait_ = 0;
+        ftWait_ = 0, ftMade0_ = made;
     }
-    if (now < ftNext_) return;
+    if (now < ftNext_ || have - ftWait_ < 1) return;
     const Vec3 cam = A::GET_GAMEPLAY_CAM_COORD(), d = AimDir(), me = A::GET_ENTITY_COORDS(ctx_.ped, true);
     const float ahead = std::max(0.0f, (me.x - cam.x) * d.x + (me.y - cam.y) * d.y + (me.z - cam.z) * d.z) + 1.0f;   // clear of you
     const Vec3 from = V(cam.x + d.x * ahead, cam.y + d.y * ahead, cam.z + d.z * ahead), to = V(cam.x + d.x * 120.0f, cam.y + d.y * 120.0f, cam.z + d.z * 120.0f + 6.0f);
+    static std::unordered_map<std::uint32_t, ModelKey> looks;
+    if (const Ref in = A::GET_CURRENT_PED_WEAPON_ENTITY_INDEX(ctx_.ped, 0); Valid(in) && A::DOES_ENTITY_EXIST(in)) if (const ModelKey m = ModelOf(in)) looks[gun] = m;
+    const auto look = looks.find(gun);
+    if (look == looks.end()) return;
+    static std::uint32_t saidGun = 0;
+    if (saidGun != gun) { saidGun = gun; char b[120]; std::snprintf(b, sizeof(b), "trainer: instant throwing: %08X looks like 0x%llX", gun, static_cast<unsigned long long>(look->second)); static int said = 0; if (said++ < 12) Log(b); }
+    throwhook::model.store(look->second), throwhook::at[0] = from.x, throwhook::at[1] = from.y, throwhook::at[2] = from.z;
     throwhook::ped.store(reinterpret_cast<unsigned long long>(shvi::entity_ptr(ctx_.ped)));
+    throwhook::gun.store(gun);
     throwhook::now.store(GetCurrentThreadId());
     A::SHOOT_SINGLE_BULLET_BETWEEN_COORDS(from, to, 35, true, gun, ctx_.ped, false, -1.0f, true);
     throwhook::now.store(0);
     ++ftAsked_, ++ftWait_, ftLast_ = now, ftNext_ = now + FtGap(Find("weapon.rapidspeed")->f);
-    if (!freeAmmo) A::SET_PED_AMMO_BY_TYPE(ctx_.ped, type, have - 1, 0);
 }
 void FtTick() {
     const std::uint64_t now = GetTickCount64();
+    if (!ftBad_.empty() && now > ftBadAt_ + 20000) ftBad_.clear();
     const bool fast = FeatOnId("weapon.rapid"), full = FeatOnId("weapon.fullauto");
     const bool mouse = mny::Key(VK_LBUTTON), button = mouse || mny::FireHeld(mny::ReadPad());
     std::uint32_t gun = 0;
@@ -1052,7 +1067,10 @@ void FtTick() {
     const std::uint32_t type = can ? A::GET_PED_AMMO_TYPE_FROM_WEAPON(ctx_.ped, gun) : 0;
     const int have = type ? A::GET_PED_AMMO_BY_TYPE(ctx_.ped, type) : 0;
     const bool freeAmmo = FeatOnId("weapon.infclip") || FeatOnId("weapon.autorefill");
-    const bool quick = can && fast && !ftBad_ && have > 1 && throwhook::ready.load() && exists_("SHOOT_SINGLE_BULLET_BETWEEN_COORDS") && !A::IS_PED_RAGDOLL(ctx_.ped);   // the last one is thrown by hand
+    const bool quick = can && fast && std::find(ftBad_.begin(), ftBad_.end(), gun) == ftBad_.end() && have > 1 && throwhook::ready.load() && exists_("SHOOT_SINGLE_BULLET_BETWEEN_COORDS") && exists_("GET_CURRENT_PED_WEAPON_ENTITY_INDEX") && !A::IS_PED_RAGDOLL(ctx_.ped);
+    ModelKey twin = 0;
+    if (quick) if (const Ref in = A::GET_CURRENT_PED_WEAPON_ENTITY_INDEX(ctx_.ped, 0); Valid(in) && A::DOES_ENTITY_EXIST(in)) twin = ModelOf(in);
+    if (Valid(ctx_.ped)) FtTwinTick(now, twin);
     static const std::uint32_t kFire = HashName32("INPUT_ATTACK");
     if (quick) {   // the game does not see the button, so the arm never starts
         A::DISABLE_CONTROL_ACTION(0, kFire, true);
@@ -1090,6 +1108,45 @@ void FtTick() {
     }
     A::SET_CONTROL_VALUE_NEXT_FRAME(0, kFire, up ? 0.0f : 1.0f);
 }
+std::unordered_map<ModelKey, std::pair<Vec3, Vec3>> fbSize_;
+Vec3 BarrelEnd(const Vec3& d) {
+    const Vec3 h = A::GET_PED_BONE_COORDS(ctx_.ped, 22798, V(0, 0, 0)), me = A::GET_ENTITY_COORDS(ctx_.ped, true);
+    const Vec3 hand = Dist2(h, me) < 9.0f ? h : V(me.x, me.y, me.z + 0.4f), plain = Add(hand, Mul(d, 0.35f));
+    static const bool can = exists_("GET_CURRENT_PED_WEAPON_ENTITY_INDEX") && exists_("GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS") && exists_("GET_MODEL_DIMENSIONS");
+    const Ref gun = can ? A::GET_CURRENT_PED_WEAPON_ENTITY_INDEX(ctx_.ped, 0) : Ref{};
+    if (!Valid(gun) || !A::DOES_ENTITY_EXIST(gun)) return plain;
+    const ModelKey model = ModelOf(gun);
+    if (!model) return plain;
+    auto it = fbSize_.find(model);
+    const bool fresh = it == fbSize_.end();
+    if (fresh) { Vec3 lo{}, hi{}; ModelDims(model, &lo, &hi); it = fbSize_.emplace(model, std::make_pair(lo, hi)).first; }
+    const float lo[3] = {it->second.first.x, it->second.first.y, it->second.first.z}, hi[3] = {it->second.second.x, it->second.second.y, it->second.second.z};
+    const Vec3 o = A::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(gun, V(0, 0, 0));
+    float best = 0.0f, bestUp = 0.0f; int axis = -1, up = -1; bool front = true, upper = true;
+    for (int k = 0; k < 3; ++k) {
+        const Vec3 p = A::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(gun, V(k == 0, k == 1, k == 2)), a = V(p.x - o.x, p.y - o.y, p.z - o.z);
+        const float along = a.x * d.x + a.y * d.y + a.z * d.z;
+        if (std::fabs(along) > best) best = std::fabs(along), axis = k, front = along > 0.0f;
+    }
+    for (int k = 0; k < 3; ++k) if (k != axis) {
+        const Vec3 p = A::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(gun, V(k == 0, k == 1, k == 2));
+        if (std::fabs(p.z - o.z) > bestUp) bestUp = std::fabs(p.z - o.z), up = k, upper = p.z > o.z;
+    }
+    Vec3 end = plain;
+    bool good = axis >= 0 && best > 0.8f;
+    if (good) {
+        float at[3];
+        for (int k = 0; k < 3; ++k) {
+            good &= std::isfinite(lo[k]) && std::isfinite(hi[k]) && hi[k] >= lo[k] && hi[k] - lo[k] < 2.5f;
+            at[k] = k == axis ? (front ? hi[k] : lo[k]) : k == up ? lo[k] + (hi[k] - lo[k]) * (upper ? 0.7f : 0.3f) : (lo[k] + hi[k]) * 0.5f;
+        }
+        end = A::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(gun, V(at[0], at[1], at[2]));
+        const float far2 = Dist2(end, hand);
+        good &= std::isfinite(far2) && far2 < 1.5f * 1.5f && (end.x - hand.x) * d.x + (end.y - hand.y) * d.y + (end.z - hand.z) * d.z > 0.02f;
+    }
+    if (fresh) { char b[200]; std::snprintf(b, sizeof(b), "trainer: fast shooting: end of the barrel: %s, %.2f m from the hand (size %.2f %.2f %.2f, side %d, fits %.2f)", good ? "from the gun" : "not found, in front of the hand", good ? std::sqrt(Dist2(end, hand)) : 0.35f, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], axis, best); Log(b); }
+    return good ? end : plain;
+}
 float fbDue_ = 0.0f; std::uint64_t fbLast_ = 0, fbHeld_ = 0; bool fbShot_ = false; int fbReal_ = 0, fbExtra_ = 0;
 void FbTick() {
     const std::uint64_t now = GetTickCount64();
@@ -1122,7 +1179,13 @@ void FbTick() {
     if (n < 1) { fbDue_ = 0.0f; return; }
     const Vec3 cam = A::GET_GAMEPLAY_CAM_COORD(), d = AimDir(), me = A::GET_ENTITY_COORDS(ctx_.ped, true);
     const float ahead = std::max(0.0f, (me.x - cam.x) * d.x + (me.y - cam.y) * d.y + (me.z - cam.z) * d.z) + 0.9f;
-    const Vec3 from = V(cam.x + d.x * ahead, cam.y + d.y * ahead, cam.z + d.z * ahead), to = V(cam.x + d.x * 250.0f, cam.y + d.y * 250.0f, cam.z + d.z * 250.0f);
+    const Vec3 past = V(cam.x + d.x * ahead, cam.y + d.y * ahead, cam.z + d.z * ahead);
+    Vec3 from = BarrelEnd(d), to = V(cam.x + d.x * 250.0f, cam.y + d.y * 250.0f, cam.z + d.z * 250.0f), hit{};
+    if (AimHit(past, d, &hit)) {
+        const float gap = (hit.x - from.x) * d.x + (hit.y - from.y) * d.y + (hit.z - from.z) * d.z;
+        if (gap > 0.6f) to = Add(hit, Mul(Unit(V(hit.x - from.x, hit.y - from.y, hit.z - from.z), d), 0.5f));
+        else from = past;
+    }
     for (int k = 0; k < n; ++k) A::SHOOT_SINGLE_BULLET_BETWEEN_COORDS(from, to, 35, true, gun, ctx_.ped, false, -1.0f, true);
     fbDue_ -= n, fbExtra_ += n;
     if (!freeAmmo) SetClip(clip - n);

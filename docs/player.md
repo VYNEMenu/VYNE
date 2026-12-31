@@ -25,6 +25,7 @@
 - **Only damaged by player**
 - **No ragdoll**
 - **Clean blood and water**
+- **Always know safe codes**: every safe opens for you, the way the game does it when you found the code
 - **Put out fire on player**
 - **Suicide**
 

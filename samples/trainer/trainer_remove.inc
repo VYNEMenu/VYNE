@@ -145,7 +145,7 @@ void RmLive(shvi::ui::Menu& menu) {
         const bool here = rmPage_[k] && menu.IsOpen() && &menu.Current() == rmPage_[k];
         if (here && (!rmIn_[k] || (!ownAt_ && rmQ_.empty() && !gr_.stage))) {
             const int at = menu.Cursor();
-            OwnRead(), RmFill(k);
+            OwnRead(), RmFill(k), ScAgain(rmPage_[k]);
             menu.SetCursor(std::clamp(at, 0, std::max(0, static_cast<int>(rmPage_[k]->Items().size()) - 1)));
         }
         rmIn_[k] = here;

@@ -2,7 +2,7 @@
 
 <p align="center"><img src="images/vehicle.png" alt="The Vehicle page in VYNE" width="380"></p>
 
-**On this page:** [Open Mechanic Menu](#open-mechanic-menu) · [Vehicle Spawner](#vehicle-spawner) · [Driving: Speed & power](#driving-speed--power) · [Driving: Handling](#driving-handling) · [Driving: Horn Boost, Jumps & Car Guns](#driving-horn-boost-jumps--car-guns) · [Driving: Autopilot](#driving-autopilot) · [Driving: Condition](#driving-condition) · [Driving: Save & Load](#driving-save--load) · [Protection](#protection) · [Vehicle Options](#vehicle-options) · [Customize Vehicle](#customize-vehicle) · [Saved cars](#saved-cars) · [My own cars](#my-own-cars) · [Mechanic menu](#mechanic-menu)
+**On this page:** [Open Mechanic Menu](#open-mechanic-menu) · [Vehicle Spawner](#vehicle-spawner) · [Driving: Speed & power](#driving-speed--power) · [Driving: Handling](#driving-handling) · [Driving: Horn Boost, Jumps & Car Guns](#driving-horn-boost-jumps--car-guns) · [Driving: Autopilot](#driving-autopilot) · [Driving: Condition](#driving-condition) · [Driving: Road arrows](#driving-road-arrows) · [Driving: Cameras](#driving-cameras) · [Driving: Vehicle size](#driving-vehicle-size) · [Driving: Save & Load](#driving-save--load) · [Protection](#protection) · [Vehicle Options](#vehicle-options) · [Customize Vehicle](#customize-vehicle) · [Saved cars](#saved-cars) · [My own cars](#my-own-cars) · [Mechanic menu](#mechanic-menu)
 
 ## Open Mechanic Menu
 
@@ -74,6 +74,8 @@ The rows at the bottom of the Vehicle page:
 
 ## Driving: Autopilot
 
+- **Autopilot speed**: in km/h (20 to 300)
+- **Autopilot skips red lights and overtakes**
 - **Drive to the waypoint**: you must be the driver
 - **Drive around on its own**
 - **Stop the autopilot**
@@ -89,6 +91,24 @@ The rows at the bottom of the Vehicle page:
 - **Explode**
 - **Wreck body**: beat it up; Fix undoes it
 - **Delete**
+
+## Driving: Road arrows
+
+- **Arrows on the road to your waypoint**
+- **Arrows: colour**: the same as the minimap, or one of 10
+- **Arrows: size**: 1 to 5
+- **Arrows: see-through**: 0 to 80 percent
+
+Not in the Linux version.
+
+## Driving: Cameras
+
+- **Driving camera**: the game's own, Low chase, Far chase, Chopper, Drone, From above, Bonnet, Wheel, Looking back, Side, Scooter
+- **No idle camera**
+
+## Driving: Vehicle size
+
+- **Vehicle size**: 100 percent is normal (10 to 200)
 
 ## Driving: Save & Load
 
@@ -207,8 +227,6 @@ Every car can have its own driving options, also two cars of the same kind.
 - **Remove car tracker**: off the radar
 - **Make this car your own**
 - **Enter nearest vehicle**
-- **Vehicle convoy**: nearby cars line up and follow you, up to 8
-- **Vehicle convoy: disband**: cars go back to normal
 
 ## Saved cars
 

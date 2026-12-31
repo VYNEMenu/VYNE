@@ -42,7 +42,6 @@ Press F5, type a command and press Enter. Commands with a switch take `on` or `o
 | `invisible [on/off]` | Nobody sees you | `invis`, `hide` |
 | `fly [on/off]` | Fly mode, through everything | `noclip`, `clip`, `flymode` |
 | `flyspeed <1-300>` | How fast fly mode goes |  |
-| `superman [on/off]` | Fly like Superman |  |
 | `freecam` | The game's Photo Studio as a free camera, once more = close | `camera`, `photo`, `studio` |
 | `freecam2 [on/off]` | Free camera, the game keeps running | `flycam`, `drone` |
 | `freezestudio [on/off]` | Off = the world keeps running in the Photo Studio | `studiofreeze` |

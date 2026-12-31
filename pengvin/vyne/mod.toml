@@ -1,5 +1,5 @@
 name = "VYNE"
-version = "1.0.5-pengvin.3"
+version = "1.0.6-pengvin.1"
 author = "Anh (PengVIn port)"
 description = "Story mode trainer. F4 opens the menu."
 library = "libvyne.so"

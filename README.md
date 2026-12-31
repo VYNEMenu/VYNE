@@ -1,4 +1,4 @@
-# VYNE v1.0.5
+# VYNE v1.0.6
 
 <p align="center">
   <img src="docs/images/menu.png" alt="VYNE, the story mode toolkit: Main menu, Player, Vehicle, Weapons, Teleport, World and Weather" width="100%">
@@ -7,7 +7,7 @@
 <p align="center">A free, open source story mode menu for <b>GTA VI</b>, for Windows and Linux.</p>
 
 <p align="center">
-  <b>Download:</b> <a href="https://github.com/VYNEMenu/VYNE/releases">GitHub</a> or <a href="https://git.gtahub.st/Anh/VYNE/releases">GTAHub</a> · <a href="docs/README.md">Docs</a> · <a href="docs/quick-commands.md">Quick commands</a> · <a href="#keybinds">Keybinds</a> · <a href="CHANGELOG.md">Changelog</a> · <b>Source:</b> <a href="https://github.com/VYNEMenu/VYNE">GitHub</a> and <a href="https://git.gtahub.st/Anh/VYNE">GTAHub</a>
+  <b>Download:</b> <a href="https://github.com/VYNEMenu/VYNE/releases">GitHub</a> or <a href="https://git.gtahub.st/Anh/VYNE/releases">GTAHub</a> · <a href="docs/README.md">Docs</a> · <a href="docs/quick-commands.md">Quick commands</a> · <a href="docs/addons.md">Make addons</a> · <a href="#keybinds">Keybinds</a> · <a href="CHANGELOG.md">Changelog</a> · <b>Source:</b> <a href="https://github.com/VYNEMenu/VYNE">GitHub</a> and <a href="https://git.gtahub.st/Anh/VYNE">GTAHub</a>
 </p>
 
 VYNE is an all in one mod menu that lets you manage your whole game A fully unlocked wardrobe, become any character, grant urself any weapon vehicle customization anywhere, a full barber/tattoo/body/wardrobe avatar editor, hidden interiors and map add-ons, and a clean, themeable interface with a quick-command menu.
@@ -34,55 +34,54 @@ These are the builds VYNE is tested on. The steps are in the [install guide](#in
 - **Clean VYNE Interface** — Multiple different appearances to choose from and an easy accessible Quick Menu that you can execute commands quickly
 - **Hidden Interiors & Map Add-Ons** — Load hidden places within the menu its self.
 - **Quick Bar** — Easily access features with the quick bar menu
+- **Your Own Scripts** — Write a small Lua file and it gets its own rows in the menu
 - **Hotkeys and Favourites** — Easily customize your experience and how you want to use the menu. Favourite anything and add Hotkeys
 
 **[Every feature is listed in the docs](docs/README.md)**, one page for each category, with all the quick commands.
 
-## New in 1.0.5
+## New in 1.0.6
 
 *New*
-- **Tested on Warp** 0.1.5, and the Windows installer knows it: give it the folder that has `Play.exe` in it.
-- **My own cars** and **My own guns**: everything the game keeps as yours, with a way to remove each one. A car you own can also be spawned from the list, with its own look and plate.
-- **License Plate tab in the mechanic menu**, with every plate in the game. When you type the plate text you see it change on the back of the car.
-- **Driving, redone**: speeds in km/h, horn boost with its own strength, car jump on the handbrake, and real car guns that you pick in the weapon wheel.
-- **Save the driving options per car**: they come on by themselves when you get in.
-- **Refuel** and **Repair (keep deformation)**.
-- **Pay 'n' Spray takes any vehicle**, next to Any mechanic takes any vehicle. With either one on, they also take your car while you are wanted.
-- **Add to Buck Me**: puts money on your Buck Me account.
-- 2 new quick commands: `owngun` and `buckme`.
+- **Teleports**: every place in one list, with a search and a category you change with Left and Right. **Teleport to mission marker** is new too, and both have an automatic switch in **Quick**.
+- **Your own scripts**: write a small Lua file and it gets its own rows in the menu, also on the main tabs. See the [addon guide](docs/addons.md). Two examples are included.
+- **Throw your gun** with G (switch it on first) and it comes back to your hand.
+- **Portal gun**: a blue and an orange portal. Walk or drive in one and you come out of the other.
+- **Pets**: call one of 25, tell it to follow, sit, stay or attack. They defend you.
+- **Tornado, earthquake and orbital strike**, each with its own strength.
+- **Bank vaults** open when you come near, with a switch for no alarm.
+- **Water, sky and sun colours** in Weather. They are off until you pick one.
+- **Street names**: shows the street you are on.
+- **Always know safe codes** (Player Mods).
+- **Arrows on the road** to your waypoint, from [Route Arrows](https://github.com/SpysyWeeb/route-arrows) by SpysyWeeb.
+- **Driving cameras** (10 of them), **No idle camera** and **Vehicle size**.
+- **Autopilot speed**, and a switch to skip red lights and overtake.
+- **Focus vision**: people glow through walls, with your own colours for people, police, enemies and players. It takes the place of the old body highlight.
+- **World gravity** is on the World page.
+- The glow, the cracks, the portals, the beam and the tornado are smooth and have real depth, and VYNE draws them itself: Larp, Vodka, LMB and Warp do not have to know them.
 
 *Changed*
-- **Guns from the menu are only borrowed**, so they no longer fill up the guns you own. **Make the gun in my hand my own** keeps one, and **Keep guns you find** keeps the ones you pick up in the game.
-- **Parts from other cars** fit much better, have real names, and show on the car while you go through them. Only **Apply** keeps a part, and the same button then says **Remove**.
-- Normal mechanics sell what the game gives them. Everything is unlocked only in your own mechanic menu.
-- Save & Load is now in Misc. The Tuning page is gone: its switches are in Vehicle Options, and the rest is in the mechanic menu.
-- While the menu is open, the arrow keys and the D-pad only move the menu.
-- **Saved cars** and **My own cars** are at the bottom of Vehicle, just above Repair vehicle.
+- Every button has a small Enter sign.
+- **Left and Right change the category** from every row of a list, so you don't have to go back up.
+- **Fast shooting** throws grenades, molotovs and other throwables at once, and you see the real one fly.
+- Cars load in the background, so a car that is not ready does not stop the menu.
+- The time rows follow the game's clock.
+- The map pages are one page, **IPL Menu**, and the places are together under **Teleports**.
+- The EXPERIMENTAL badge is gone from things that are known to work.
 
 *Fixed*
-- Saved cars could be missing from the list, and settings were not saved by themselves.
-- A second spoiler, a truck bed or a turret could appear on a car while you looked through parts, and some parts could not be taken off.
-- Freecam2 could leave you stuck after you switched it off.
-- Police did not come back after you switched Never wanted off.
-- Every car said it had no tracker. Now only cars from the menu and cars you cleaned have none.
-- Spawning a vehicle could be refused in busy places.
-- Allow stealing cars unlocked every car on the map. Now it is only near safehouses.
-- With Allow weapons anywhere off, a gun could stay in your hands near a safehouse.
-- Pointing at a gun in the wheel and letting go now equips it.
-- `delveh` now also removes the vehicle you are in.
+- Car jump moved the car backwards, and horn boost could stop it.
+- `delveh` did not always take the car you were in.
+- Unique guns can be changed in the gun shop, with their attachments. Parts only go on when you press them, not when you pass over them.
 
-*Updated on 30 December 2026, still 1.0.5.* Download it again if you got 1.0.5 before this:
-- Remove in **My own cars** did nothing. It now takes the car away.
-- Pressing Enter twice to remove something moved the marker to the top of the list. It now stays on its row.
-- Mechanics and Pay 'n' Spray also take your car while you are wanted (see above).
-- The menu keeps its place when it refreshes. Before, removing a hotkey could leave you on the Remove button of the next one, and renaming a loadout could open another one.
-- Left and Right only change the row you are on.
-- The Home search finds rows deeper in the menu, and keeps your search when the menu refreshes.
+*Removed*
+- Superman fly, vehicle convoy, the Trains page, saved position slots (use Saved locations), explosive and fire bullets, tranquilizer rounds, weapon look and dirt, and the Weapon editor page. The Gun Editor stays.
 
-The last three are made by [Lumice](https://github.com/Lumice) ([pull request 1](https://github.com/VYNEMenu/VYNE/pull/1)). Thank you!
+*Good to know*
+- VYNE draws the Focus vision glow, the cracks in the ground, the portals, the orbital beam and the tornado itself, so they do not need a special build on Windows. The first time takes a few seconds. This is new and not yet tried in the game on every build: tell us if something looks wrong on yours. On **Linux** (PengVIn) they cannot be drawn yet.
+- Many of the new features have not been tried on every build. Tell us in the [issues](https://github.com/VYNEMenu/VYNE/issues) what does not work.
 
 *Linux*
-- Port 1.0.5-pengvin.3 with all of the above except the Warp part, which is for Windows.
+- Port 1.0.6-pengvin.1 with all of the above except the arrows on the road and the drawn effects (glow, cracks, look of the portals, beam and funnel). It is tested outside the game only.
 
 What changed in older versions is in the [changelog](CHANGELOG.md).
 
@@ -154,7 +153,21 @@ Open an [issue](https://github.com/VYNEMenu/VYNE/issues) with `start.log` and `s
 
 ## Credits and licence
 
-Made by Anh. The Linux port is made by Joshuu. The menu keeping its place, and the Home search opening every row, are made by [Lumice](https://github.com/Lumice). VYNE uses parts of other people's open source work: see the [credits](LICENSES/CREDITS.txt) and their [licences](LICENSES).
+Made by Anh. The Linux port is made by Joshuu. The menu keeping its place, and the Home search opening every row, are made by [Lumice](https://github.com/Lumice).
+
+VYNE has code or data from these projects:
+
+- **ScriptHook VI** by modpapi and contributors: the base VYNE runs on
+- **[Kerosene](https://kerosene.gg)** by ACDevkit and contributors: tornado and earthquake (Gamen0ut), bank vaults (Syarx)
+- **Menyoo DX12** by joeplenty
+- **VIper** by viper-community, **ExtendedShops** by iMex6K, **Z-ROX / Modmee** by KLVS and contributors
+- **gta6-mission-replay** by PhialsBasement
+- **[Route Arrows](https://github.com/SpysyWeeb/route-arrows)** by SpysyWeeb
+- **rage.tools** by ragetools: lists of names
+- **Leonida**: the list of hidden maps
+- **[VISE](https://github.com/letilav0/VISE)** by letilav0: the mod loader in the Windows download
+
+What each one is used for is in the [credits](LICENSES/CREDITS.txt), with their [licences](LICENSES).
 
 Licence: [GPL-3.0](LICENSE).
 

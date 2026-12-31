@@ -64,7 +64,7 @@ target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/
 target_compile_definitions(imgui PUBLIC IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
 target_compile_options(imgui PRIVATE /W0)
 
-add_library(shvi_overlay STATIC src/core/overlay_d3d12.cpp src/core/overlay_vtables.cpp)
+add_library(shvi_overlay STATIC src/core/overlay_d3d12.cpp src/core/overlay_vtables.cpp src/core/worldfx_d3d12.cpp src/core/worldfx_shapes.cpp)
 target_link_libraries(shvi_overlay PUBLIC shvi_core_lib minhook imgui d3d12 dxgi d3dcompiler)
 
 add_library(shvi_profiles STATIC
@@ -109,7 +109,7 @@ target_link_libraries(shvi_scan PRIVATE shvi_profiles)
 
 shvi_add_mod(hello_engine SOURCES samples/hello_engine/hello_engine.c NO_INSTALL)
 shvi_add_mod(menu_demo SOURCES samples/menu_demo/menu_demo.cpp NO_INSTALL)
-shvi_add_mod(trainer SOURCES samples/trainer/trainer_main.cpp samples/trainer/trainer_tv.cpp samples/trainer/trainer_web.cpp samples/trainer/trainer_pose.cpp samples/trainer/trainer_mesh.cpp samples/trainer/trainer_budget.cpp LIBS minhook NO_INSTALL)
+shvi_add_mod(trainer SOURCES samples/trainer/trainer_main.cpp samples/trainer/trainer_tv.cpp samples/trainer/trainer_web.cpp samples/trainer/trainer_pose.cpp samples/trainer/trainer_mesh.cpp samples/trainer/trainer_routearrows.cpp samples/trainer/trainer_budget.cpp LIBS minhook NO_INSTALL)
 target_include_directories(trainer PRIVATE third_party/webview2/include)
 target_link_libraries(trainer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/webview2/x64/WebView2LoaderStatic.lib windowscodecs shlwapi advapi32)
 shvi_add_mod(uilog SOURCES samples/uilog/uilog.cpp LIBS minhook NO_INSTALL)
@@ -122,17 +122,17 @@ set_target_properties(vyne_start PROPERTIES OUTPUT_NAME VYNE PREFIX "" SUFFIX ".
 include(cmake/engine.cmake)
 
 enable_testing()
-add_executable(shvi_trainer_tests tests/trainer_tests.cpp samples/trainer/trainer_tv.cpp samples/trainer/trainer_web.cpp samples/trainer/trainer_pose.cpp samples/trainer/trainer_mesh.cpp samples/trainer/trainer_budget.cpp)
+add_executable(shvi_trainer_tests tests/trainer_tests.cpp samples/trainer/trainer_tv.cpp samples/trainer/trainer_web.cpp samples/trainer/trainer_pose.cpp samples/trainer/trainer_mesh.cpp samples/trainer/trainer_routearrows.cpp samples/trainer/trainer_budget.cpp)
 target_include_directories(shvi_trainer_tests PRIVATE sdk/include third_party/webview2/include)
 target_link_libraries(shvi_trainer_tests PRIVATE minhook ${CMAKE_CURRENT_SOURCE_DIR}/third_party/webview2/x64/WebView2LoaderStatic.lib windowscodecs shlwapi advapi32)
 target_compile_options(shvi_trainer_tests PRIVATE /bigobj)
 add_test(NAME trainer_logic COMMAND shvi_trainer_tests)
-add_executable(shvi_menu_tests tests/menu_tests.cpp samples/trainer/trainer_tv.cpp samples/trainer/trainer_web.cpp samples/trainer/trainer_pose.cpp samples/trainer/trainer_mesh.cpp samples/trainer/trainer_budget.cpp)
+add_executable(shvi_menu_tests tests/menu_tests.cpp samples/trainer/trainer_tv.cpp samples/trainer/trainer_web.cpp samples/trainer/trainer_pose.cpp samples/trainer/trainer_mesh.cpp samples/trainer/trainer_routearrows.cpp samples/trainer/trainer_budget.cpp)
 target_include_directories(shvi_menu_tests PRIVATE sdk/include third_party/webview2/include)
 target_link_libraries(shvi_menu_tests PRIVATE minhook ${CMAKE_CURRENT_SOURCE_DIR}/third_party/webview2/x64/WebView2LoaderStatic.lib windowscodecs shlwapi advapi32)
 target_compile_options(shvi_menu_tests PRIVATE /bigobj)
 add_test(NAME menu_navigation COMMAND shvi_menu_tests)
-add_executable(shvi_trainer_summary tests/trainer_summary.cpp samples/trainer/trainer_tv.cpp samples/trainer/trainer_web.cpp samples/trainer/trainer_pose.cpp samples/trainer/trainer_mesh.cpp samples/trainer/trainer_budget.cpp)
+add_executable(shvi_trainer_summary tests/trainer_summary.cpp samples/trainer/trainer_tv.cpp samples/trainer/trainer_web.cpp samples/trainer/trainer_pose.cpp samples/trainer/trainer_mesh.cpp samples/trainer/trainer_routearrows.cpp samples/trainer/trainer_budget.cpp)
 target_include_directories(shvi_trainer_summary PRIVATE sdk/include third_party/webview2/include)
 target_link_libraries(shvi_trainer_summary PRIVATE minhook ${CMAKE_CURRENT_SOURCE_DIR}/third_party/webview2/x64/WebView2LoaderStatic.lib windowscodecs shlwapi advapi32)
 target_compile_options(shvi_trainer_summary PRIVATE /bigobj)

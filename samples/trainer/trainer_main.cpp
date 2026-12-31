@@ -1057,6 +1057,7 @@ struct UiPrefs {
     int opacity = 88;
     bool glow = true, descriptions = true, chips = false;
     int position = 1;
+    int size = 100, width = 100;
     std::string path;
     void Load(const std::string& dir) {
         path = dir + "trainer_ui.txt";
@@ -1070,12 +1071,14 @@ struct UiPrefs {
             else if (k == "descriptions") descriptions = v != 0;
             else if (k == "chips") chips = false;
             else if (k == "position") position = std::clamp(v, 0, 1);
+            else if (k == "size") size = std::clamp(v, 70, 150);
+            else if (k == "width") width = std::clamp(v, 80, 180);
         }
     }
     void Save() const {
         std::ofstream o(path);
         o << "look " << theme << "\nopacity " << opacity << "\nglow " << glow << "\ndescriptions " << descriptions << "\nchips " << chips
-          << "\nposition " << position << "\n";
+          << "\nposition " << position << "\nsize " << size << "\nwidth " << width << "\n";
     }
     void Apply(shvi::ui::Style& st) const {
         vynetheme::Apply(st, theme, opacity / 100.0f);
@@ -1088,8 +1091,12 @@ struct UiPrefs {
         st.padX = 0.007f, st.radius = 0.014f;
         st.titleScale = 0.36f, st.subScale = 0.19f, st.itemScale = 0.24f, st.descScale = 0.18f, st.tagScale = 0.15f, st.hintScale = 0.18f;
         st.brandScale = 0.16f;
-        st.x = position == 0 ? 0.02f : 0.98f - st.width;
+        const float z = static_cast<float>(size) / 100.0f;
+        for (float* v : {&st.headerHeight, &st.subHeight, &st.itemHeight, &st.footerHeight, &st.padX, &st.radius, &st.titleScale, &st.subScale, &st.itemScale, &st.descScale, &st.tagScale, &st.hintScale, &st.brandScale}) *v *= z;
+        st.width = std::min(0.94f, st.width * z * static_cast<float>(width) / 100.0f);
         st.y = position == 0 ? 0.05f : 0.135f;
+        st.maxVisible = std::clamp(static_cast<int>((0.965f - st.y - (0.058f + 0.030f + 0.028f + 0.075f) * z) / st.itemHeight), 5, 15);
+        st.x = position == 0 ? 0.02f : 0.98f - st.width;
     }
 };
 UiPrefs g_ui;
@@ -1245,6 +1252,8 @@ void ScriptMain(void*) {
         ap.live = true;
         auto changed = [&style] { g_ui.Apply(style); g_ui.Save(); };
         ap.Choice("Appearance", &g_ui.theme, g_themeNames, changed).Hint("The whole look: banner, colours, title font (VYNE, Sakura, Menyoo white...)");
+        ap.Int("Menu size (%)", &g_ui.size, 70, 150, 5, changed).Hint("How big the whole menu is: rows, letters and all");
+        ap.Int("Menu width (%)", &g_ui.width, 80, 180, 5, changed).Hint("Only how wide it is, for long names");
         ap.Int("Opacity (%)", &g_ui.opacity, 30, 100, 5, changed).Hint("How see-through the menu is");
         ap.Toggle("Glow", &g_ui.glow, changed).Hint("Soft glow around the menu and the selected row");
         ap.Toggle("Descriptions", &g_ui.descriptions, changed).Hint("A second line under each item");
@@ -1279,6 +1288,29 @@ void ScriptMain(void*) {
     int lastUsable = -1, keyLog = 0, lastListVersion = 0;
 
     api()->log("trainer: started, F4 opens the menu");
+    const auto drawMenu = [&] {
+        const bool onSpawnerPage = menu->IsOpen() && menu->Current().Title() == "Vehicle Spawner";
+        const std::string star = menu->IsOpen() && !HkRow(*menu).empty() ? t.HkFooter() : std::string();
+        style.footerExtra = menu->IsOpen() && t.VsTyping() ? std::string(g_pad.recent ? "Left/Right: Letter   Y: Next letter   X: Delete   B: Stop" : "Type a word    Esc: Stop typing") : onSpawnerPage ? std::string("Enter: Open") : star;
+        style.clock = menu->IsOpen() ? t.MenuClock() : std::string();
+        style.tip = menu->IsOpen() && style.descriptions ? t.TipNow(GetTickCount64()) : std::string();
+        const auto seeThrough = style.panel.a;
+        const bool glow = style.glow;
+        if (shots::Busy()) style.panel.a = 255, style.glow = false;
+        ui::DrawList list = menu->Layout(style);
+        shots::Solid(list, style.panel);
+        shots::Seen(list);
+        if (menu->IsOpen()) g_mouse.Draw(list, style);
+        ui::Submit(backend, list);
+        vynetheme::Draw(*menu, backend, style, g_ui.theme);
+        style.panel.a = seeThrough, style.glow = glow;
+    };
+    trainer::Trainer::keepDrawn_ = [&] {
+        if (!built || !menu || !menu->IsOpen()) return;
+        vi::DisableMenuControls();
+        t.MenuDpad(true);
+        drawMenu();
+    };
     for (;;) {
         std::uint32_t now = NowMs();
         if (!built || now - lastRefresh > 2000 || t.TakeMenuNow() || lastExperimental != t.settings.allowExperimental) {
@@ -1551,23 +1583,27 @@ void ScriptMain(void*) {
             backend.Draw(d);
             if (!l.extra.empty()) { d.text = l.extra, d.x = tx, d.y = by + py + h1; backend.Draw(d); }
         }
-        {
-            const bool onSpawnerPage = menu->IsOpen() && menu->Current().Title() == "Vehicle Spawner";
-            const std::string star = menu->IsOpen() && !HkRow(*menu).empty() ? t.HkFooter() : std::string();
-            style.footerExtra = menu->IsOpen() && t.VsTyping() ? std::string(g_pad.recent ? "Left/Right: Letter   Y: Next letter   X: Delete   B: Stop" : "Type a word    Esc: Stop typing") : onSpawnerPage ? std::string("Enter: Open") : star;
-            style.clock = menu->IsOpen() ? t.MenuClock() : std::string();
-            style.tip = menu->IsOpen() && style.descriptions ? t.TipNow(GetTickCount64()) : std::string();
-            const auto seeThrough = style.panel.a;
-            const bool glow = style.glow;
-            if (shots::Busy()) style.panel.a = 255, style.glow = false;
-            ui::DrawList list = menu->Layout(style);
-            shots::Solid(list, style.panel);
-            shots::Seen(list);
-            if (menu->IsOpen()) g_mouse.Draw(list, style);
-            ui::Submit(backend, list);
-            vynetheme::Draw(*menu, backend, style, g_ui.theme);
-            style.panel.a = seeThrough, style.glow = glow;
+        if (const auto& sc = t.Street(); sc.show > 0.01f && !sc.street.empty()) {
+            const float e = sc.show * sc.show * (3.0f - 2.0f * sc.show);
+            const auto fade = [&](ui::Color c) { c.a = static_cast<std::uint8_t>(static_cast<float>(c.a) * e); return c; };
+            const float s1 = 0.30f, s2 = 0.185f, px = 0.0110f, py = 0.0090f, mark = 0.0018f, lead = mark + 0.0065f;
+            const float w1 = ui::TextWidth(sc.street, s1, ui::font::Bold, style), w2 = sc.under.empty() ? 0.0f : ui::TextWidth(sc.under, s2, ui::font::Regular, style);
+            const float h1 = s1 * style.textHeight, h2 = sc.under.empty() ? 0.0f : s2 * style.textHeight + 0.0035f;
+            const float w = std::max({w1, w2, 0.06f}) + lead + px * 2.0f, h = h1 + h2 + py * 2.0f;
+            const float x = sc.place == 2 ? 0.018f : 0.5f - w * 0.5f, y = (sc.place == 1 ? 0.030f : sc.place == 2 ? 0.690f - h : 0.945f - h) + (1.0f - e) * 0.008f;
+            ui::DrawList L;
+            const ui::Color back = fade({style.panel.r, style.panel.g, style.panel.b, 205});
+            ui::shape::Round(L, x, y, w, h, 0.0100f, back, back, style.aspect, 6, 1);
+            ui::shape::Ring(L, x, y, w, h, 0.0100f, 0.0010f, fade({255, 255, 255, 30}), fade({255, 255, 255, 30}), style.aspect, 6);
+            ui::shape::Round(L, x + px, y + py + 0.001f, mark, h - py * 2.0f - 0.002f, mark * 0.5f, fade(style.edge), fade(style.edge2), style.aspect, 4, 1);
+            ui::Submit(backend, L);
+            ui::DrawCmd d;
+            d.kind = ui::DrawCmd::Text;
+            d.text = sc.street, d.scale = s1, d.font = ui::font::Bold, d.color = fade({248, 249, 252, 255}), d.x = x + px + lead, d.y = y + py;
+            backend.Draw(d);
+            if (!sc.under.empty()) { d.text = sc.under, d.scale = s2, d.font = ui::font::Regular, d.color = fade({178, 184, 196, 255}), d.y = y + py + h1 + 0.0035f; backend.Draw(d); }
         }
+        drawMenu();
         if (t.Searching()) {
             const float w = 0.46f, rowH = 0.029f, x = 0.5f - w * 0.5f, y = 0.22f;
             auto results = t.SearchRows();
@@ -6311,29 +6347,157 @@ static void FoodHook(unsigned char* base, unsigned long long size) {
 using HandFn = void*(__fastcall*)(void*, void*);
 using CameFn = void(__fastcall*)(unsigned char*, void*, void*, void*);
 static HandFn g_handThrow = nullptr;
+static unsigned char* g_throwBase = nullptr;
 static CameFn g_throwCame = nullptr;
 static void* __fastcall HandThrowDetour(void* weapon, void* shot) {
     const unsigned t = throwhook::now.load(std::memory_order_relaxed);
     return t && t == GetCurrentThreadId() ? nullptr : g_handThrow(weapon, shot);
 }
+using OrderFn = void*(__fastcall*)(unsigned char*, unsigned char*, unsigned);
+using FillFn = void(__fastcall*)(unsigned char*, unsigned char*);
+using LiveFn = void(__fastcall*)(void**, unsigned, unsigned, unsigned, void*, float, float, unsigned, bool);
+static OrderFn g_throwOrder = nullptr;
+static FillFn g_throwFill = nullptr;
+static LiveFn g_makeLive = nullptr;
+static void*(__fastcall* g_liveOf)(unsigned) = nullptr;
+static unsigned char*(__fastcall* g_ammoOf)(unsigned char*) = nullptr;
+static bool ThrowOurs() { const unsigned t = throwhook::now.load(std::memory_order_relaxed); return t && t == GetCurrentThreadId(); }
+static void* __fastcall ThrowOrderDetour(unsigned char* weapon, unsigned char* shot, unsigned kind) {
+    if (!ThrowOurs() || shot[0x105] != 1 || *reinterpret_cast<unsigned*>(weapon + 0xCD4) != 0x1FFFFu) return g_throwOrder(weapon, shot, kind);
+    alignas(16) static float place[16];
+    const float m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, throwhook::at[0], throwhook::at[1], throwhook::at[2], 0};
+    std::memcpy(place, m, sizeof(m));
+    auto& where = *reinterpret_cast<void**>(shot + 0x68);
+    void* const was = where;
+    if (!was) where = place;
+    void* const r = g_throwOrder(weapon, shot, kind);
+    where = was;
+    if (!r && *reinterpret_cast<unsigned*>(weapon + 0xCD0) == 0xFFFFFFFFu) throwhook::refused.fetch_add(1);
+    return r;
+}
+static void __fastcall ThrowFillDetour(unsigned char* order, unsigned char* weapon) {
+    g_throwFill(order, weapon);
+    const unsigned long long model = throwhook::model.load(std::memory_order_relaxed);
+    if (ThrowOurs() && model && !*reinterpret_cast<unsigned long long*>(order + 0x50) && (*reinterpret_cast<unsigned*>(order + 0x4C) & 0x3FFFFFu) == 0x3FFFFFu)
+        *reinterpret_cast<unsigned long long*>(order + 0x50) = model;
+}
+static bool ThrowLive(unsigned char* object, unsigned weaponId, unsigned char* shot) {
+    const auto part = [&] { return g_liveOf(*reinterpret_cast<unsigned*>(object + 0x9C)); };
+    if (part()) return true;
+    unsigned char* pool = *reinterpret_cast<unsigned char**>(g_throwBase + 0x0ABBE940u);
+    if (!pool || (weaponId & 0x1FFFFu) == 0x1FFFFu) return false;
+    unsigned char* w = *reinterpret_cast<unsigned char**>(pool) + static_cast<unsigned long long>(*reinterpret_cast<unsigned*>(pool + 8)) * (weaponId & 0x1FFFFu);
+    unsigned char *ammo = g_ammoOf(w), *info = *reinterpret_cast<unsigned char**>(w + 0x28), *kept = *reinterpret_cast<unsigned char**>(w + 0x18);
+    if (!ammo || !info) return false;
+    unsigned effect = 0;
+    unsigned char* data = *reinterpret_cast<unsigned char**>(info + 0x28);
+    if (data && *reinterpret_cast<unsigned short*>(data + 0x118))
+        if (unsigned char* mode = **reinterpret_cast<unsigned char***>(data + 0x110)) effect = *reinterpret_cast<unsigned*>(*reinterpret_cast<unsigned char**>(mode + 0x10) + 0x1C);
+    void* o = object;
+    g_makeLive(&o, *reinterpret_cast<unsigned*>(ammo + 0x20), *reinterpret_cast<unsigned*>(info + 0x20), kept ? *reinterpret_cast<unsigned*>(kept + 0x20) : 0, *reinterpret_cast<void**>(shot + 0x50),
+               *reinterpret_cast<float*>(shot + 0x130), *reinterpret_cast<float*>(shot + 0x134), effect, shot[0x107] != 0);
+    return o && part();
+}
 static void __fastcall ThrowCameDetour(unsigned char* ctx, void* a, void* object, void* b) {
+    if (ctx[8] == 1) throwhook::came.fetch_add(1);
     const unsigned long long who = throwhook::ped.load(std::memory_order_relaxed);
     const unsigned char* shot = who && ctx[8] == 1 ? *reinterpret_cast<unsigned char**>(ctx + 0x10) : nullptr;
     if (!shot || shot[0x105] != 1 || *reinterpret_cast<const unsigned long long*>(shot + 0x50) != who) { g_throwCame(ctx, a, object, b); return; }
+    if (object && !ThrowLive(static_cast<unsigned char*>(object), *reinterpret_cast<unsigned*>(ctx), const_cast<unsigned char*>(shot))) {
+        throwhook::dud.fetch_add(1);
+        *reinterpret_cast<unsigned*>(ctx) = 0x1FFFFu;
+        g_throwCame(ctx, a, object, b);
+        return;
+    }
     throwhook::now.store(GetCurrentThreadId());
     g_throwCame(ctx, a, object, b);
     throwhook::now.store(0);
-    if (object) throwhook::made.fetch_add(1);
+    if (object) {
+        const int n = throwhook::head.load(std::memory_order_relaxed);
+        throwhook::items[n & 63] = {reinterpret_cast<unsigned long long>(object), *reinterpret_cast<unsigned*>(static_cast<unsigned char*>(object) + 0x9C), throwhook::gun.load(), {throwhook::at[0], throwhook::at[1], throwhook::at[2]}};
+        throwhook::head.store(n + 1, std::memory_order_release);
+        throwhook::made.fetch_add(1);
+    }
+}
+using LostFn = void(__fastcall*)(unsigned char*);
+static LostFn g_throwLost = nullptr;
+static void __fastcall ThrowLostDetour(unsigned char* ctx) {
+    if (ctx[0x10] == 1) throwhook::lost.fetch_add(1);
+    g_throwLost(ctx);
 }
 static void ThrowHooks(unsigned char* base, unsigned long long size) {
     static constexpr unsigned char kH[23] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x58, 0x48, 0x89, 0xCE, 0x48, 0x8B, 0x4A, 0x50, 0x48, 0x89, 0xD7};
     static constexpr unsigned char kC[27] = {0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00, 0x8B, 0x11, 0x48, 0x89, 0xCE, 0x48, 0x81, 0xFA, 0xFF, 0xFF, 0x01, 0x00, 0x75, 0x75, 0x4C, 0x89, 0xC1};
-    unsigned char *h = base + 0x019C5DB0u, *c = base + 0x025261C0u;
-    const bool ok = size > 0x02527000u && !std::memcmp(h, kH, sizeof(kH)) && !std::memcmp(c, kC, sizeof(kC)) &&
+    static constexpr unsigned char kO[13] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x08, 0x02};
+    static constexpr unsigned char kF[8] = {0x56, 0x57, 0x53, 0xB8, 0xD0, 0x20, 0x00, 0x00};
+    static constexpr unsigned char kV[15] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x58, 0x4C, 0x8B, 0x31};
+    static constexpr unsigned char kA[10] = {0x56, 0x57, 0x48, 0x83, 0xEC, 0x48, 0x48, 0x8B, 0x41, 0x18};
+    unsigned char *h = base + 0x019C5DB0u, *c = base + 0x025261C0u, *o = base + 0x00694D10u, *f = base + 0x00695240u;
+    g_throwBase = base, g_makeLive = reinterpret_cast<LiveFn>(base + 0x02523F50u);
+    g_liveOf = reinterpret_cast<decltype(g_liveOf)>(base + 0x0504F500u), g_ammoOf = reinterpret_cast<decltype(g_ammoOf)>(base + 0x006BC060u);
+    const bool ok = size > 0x0ABBE948u && !std::memcmp(o, kO, sizeof(kO)) && !std::memcmp(f, kF, sizeof(kF)) && !std::memcmp(base + 0x02523F50u, kV, sizeof(kV)) && !std::memcmp(base + 0x006BC060u, kA, sizeof(kA)) &&
+                    MH_CreateHook(o, reinterpret_cast<void*>(&ThrowOrderDetour), reinterpret_cast<void**>(&g_throwOrder)) == MH_OK && vyhook::On(o) == MH_OK &&
+                    MH_CreateHook(f, reinterpret_cast<void*>(&ThrowFillDetour), reinterpret_cast<void**>(&g_throwFill)) == MH_OK && vyhook::On(f) == MH_OK &&
+                    !std::memcmp(h, kH, sizeof(kH)) && !std::memcmp(c, kC, sizeof(kC)) &&
                     MH_CreateHook(h, reinterpret_cast<void*>(&HandThrowDetour), reinterpret_cast<void**>(&g_handThrow)) == MH_OK && vyhook::On(h) == MH_OK &&
                     MH_CreateHook(c, reinterpret_cast<void*>(&ThrowCameDetour), reinterpret_cast<void**>(&g_throwCame)) == MH_OK && vyhook::On(c) == MH_OK;
+    static constexpr unsigned char kL[15] = {0x56, 0x48, 0x83, 0xEC, 0x20, 0x44, 0x8B, 0x01, 0x49, 0x81, 0xF8, 0xFF, 0xFF, 0x01, 0x00};
+    unsigned char* l = base + 0x02526100u;
+    if (ok && !std::memcmp(l, kL, sizeof(kL)) && MH_CreateHook(l, reinterpret_cast<void*>(&ThrowLostDetour), reinterpret_cast<void**>(&g_throwLost)) == MH_OK) vyhook::On(l);
     throwhook::ready.store(ok);
     shvi::api()->log(ok ? "trainer: instant throwing: ok" : "trainer: instant throwing: OFF (game build differs)");
+}
+using BankAlarmFn = void(__fastcall*)(void*);
+static BankAlarmFn g_bankAlarm = nullptr;
+static void __fastcall BankAlarmDetour(void* call) {
+    if (quietbank::on.load(std::memory_order_relaxed)) return;
+    g_bankAlarm(call);
+}
+static void BankHook(unsigned char* base, unsigned long long size) {
+    static constexpr unsigned char kSig[17] = {0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xCE, 0x78, 0x35, 0x48, 0x8D};
+    unsigned char* at = base + 0x0446A810u;
+    const bool ok = size > 0x0446B000u && !std::memcmp(at, kSig, sizeof(kSig)) && MH_CreateHook(at, reinterpret_cast<void*>(&BankAlarmDetour), reinterpret_cast<void**>(&g_bankAlarm)) == MH_OK && vyhook::On(at) == MH_OK;
+    shvi::api()->log(ok ? "trainer: bank alarm switch: ok" : "trainer: bank alarm switch: OFF (game build differs)");
+}
+using EntPlaceFn = unsigned long long(__fastcall*)(void*, const float*, unsigned long long, unsigned long long, unsigned long long);
+static EntPlaceFn g_entPlace = nullptr;
+static unsigned long long __fastcall EntPlaceDetour(void* e, const float* m, unsigned long long a, unsigned long long b, unsigned long long c) {
+    const auto who = reinterpret_cast<std::uint64_t>(e);
+    if (who && m) {
+        if (who == placehook::car.load(std::memory_order_relaxed)) {
+            alignas(32) float n[16];
+            std::memcpy(n, m, 64);
+            n[7] = n[11] = placehook::extra.load(std::memory_order_relaxed);
+            placehook::carHits.fetch_add(1, std::memory_order_relaxed);
+            return g_entPlace(e, n, a, b, c);
+        }
+        if (who == placehook::gun.load(std::memory_order_relaxed)) {
+            alignas(32) float n[16];
+            std::memcpy(n, m, 64);
+            float p[3], turn = 0; bool fly = false;
+            {
+                std::lock_guard<std::mutex> l(placehook::mu);
+                if (GetTickCount64() < placehook::flight.until) fly = true, placehook::Where(placehook::flight, p, &turn);
+            }
+            if (fly) {
+                const float x = std::cos(turn), y = std::sin(turn);
+                const float rows[3][3] = {{x, y, 0}, {0, 0, 1}, {y, -x, 0}};
+                for (int r = 0; r < 3; ++r) std::memcpy(n + r * 4, rows[r], 12);
+                std::int16_t tile[2]; std::memcpy(tile, n + 15, 4);
+                n[12] = p[0] - tile[0] * 32.0f, n[13] = p[1] - tile[1] * 32.0f, n[14] = p[2];
+                placehook::gunHits.fetch_add(1, std::memory_order_relaxed);
+                return g_entPlace(e, n, a, b, c);
+            }
+        }
+    }
+    return g_entPlace(e, m, a, b, c);
+}
+static void EntPlaceHook(unsigned char* base, unsigned long long size) {
+    static constexpr unsigned char kSig[19] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x38, 0x01, 0x00, 0x00};
+    unsigned char* at = base + 0x001A5F20u;
+    const bool ok = size > 0x001A7000u && !std::memcmp(at, kSig, sizeof(kSig)) && MH_CreateHook(at, reinterpret_cast<void*>(&EntPlaceDetour), reinterpret_cast<void**>(&g_entPlace)) == MH_OK && vyhook::On(at) == MH_OK;
+    placehook::ready.store(ok);
+    shvi::api()->log(ok ? "trainer: placing hook (car size, thrown gun): ok" : "trainer: placing hook (car size, thrown gun): OFF (game build differs)");
 }
 static void LimitHooks(unsigned char* base, unsigned long long size) {
     static constexpr unsigned char kM[13] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x68, 0xC5};
@@ -6934,6 +7098,8 @@ void InstallWardHooks() {
     LimitHooks(base, size);
     FoodHook(base, size);
     ThrowHooks(base, size);
+    BankHook(base, size);
+    EntPlaceHook(base, size);
     mapfix::Install(base, size);
     {
         unsigned char* at = base + 0x03E85BC0u;

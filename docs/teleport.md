@@ -2,12 +2,23 @@
 
 <p align="center"><img src="images/teleport.png" alt="The Teleport page in VYNE" width="380"></p>
 
-**On this page:** [Quick](#quick) · [World landmarks](#world-landmarks) · [More places](#more-places) · [Saved positions](#saved-positions) · [Saved locations](#saved-locations) · [Coordinates](#coordinates) · [Interiors](#interiors) · [IPL Menu: hidden maps](#ipl-menu-hidden-maps) · [IPL Menu: all map sets](#ipl-menu-all-map-sets) · [Trains](#trains) · [Fun](#fun)
+**On this page:** [Teleports](#teleports) · [Quick](#quick) · [Saved locations](#saved-locations) · [Coordinates](#coordinates) · [Interiors](#interiors) · [IPL Menu](#ipl-menu)
 
 - **Teleport to waypoint**: loads the area first, so you don't fall through the world
+- **Teleport to mission marker**
+
+## Teleports
+
+Every place in one list. Enter takes you to the marked one.
+
+- **Search every place**: type a name and the list follows
+- **Category**: Left and Right change it from every row: landmarks, gyms, mod shops, hotels, rooftops, airports, ships and more
+- **Fun**: into the nearest car, up 200 m, to space
 
 ## Quick
 
+- **Auto teleport to waypoint**
+- **Auto teleport to mission marker**
 - **Teleport to the second character**
 - **Remove map waypoint**
 - **Step**: in metres (1 to 500)
@@ -20,24 +31,6 @@
 - **Up and down speed**: times normal (0.1 to 5)
 - **Stay level**: looking up does not climb
 - **Heading**: in degrees (0 to 359)
-
-## World landmarks
-
-- **Landmark**: 167 places
-- **Go to landmark**: safe: loads the area, finds ground
-- **Add current spot to landmarks**: landmarks.txt
-- **Save map waypoint as a landmark**: landmarks.txt
-- **Reload landmarks.txt**
-
-## More places
-
-- **More places**: 152 gyms, shops and other places
-
-## Saved positions
-
-- **Slot**: 1 to 9
-- **Save position to slot**
-- **Go to slot**
 
 ## Saved locations
 
@@ -66,29 +59,23 @@
 - **Turn that set on**
 - **Turn that set off**
 
-## IPL Menu: hidden maps
+## IPL Menu
+
+- **IPL place**: every map set with a place, by kind. **Load it and go there**, then **Put the map back and return**
+
+*Hidden maps*
 
 - **Hidden place**: 15 hidden places, such as the Telenovela town and the treasure ship Gabriella
 - **Load it and go there**
 - **Put the map back and return**
 
-## IPL Menu: all map sets
+*All map sets*
 
 - **List every map set in the game**: on / off
 - **Map set**: every map set in the game, with search
 - **Search**: type a name and the list follows
 - **Switch it on**
 - **Switch it off**
-
-## Trains
-
-- **Into the nearest train**: 800 m
-
-## Fun
-
-- **Into the nearest car**
-- **Up 200 m**: use the parachute
-- **To space**: 4 km up
 
 ---
 

@@ -273,6 +273,7 @@ std::atomic<unsigned long long> g_mechLookAt{0};
 void MechLook(unsigned item) { g_mechLook.store(item), g_mechLookAt.store(GetTickCount64()); }
 void ForLookAdd(unsigned item);
 void ForLookDrop(unsigned part);
+bool ForGunLook(unsigned part, unsigned* back, bool on);
 void __fastcall MechAddHook(void* veh, unsigned item) {
     if (const unsigned gone = g_mechGone.load(std::memory_order_relaxed); gone && wardhook::menuUp.load(std::memory_order_relaxed)) {
         if (item == gone) {
@@ -293,6 +294,12 @@ void __fastcall MechAddHook(void* veh, unsigned item) {
         if (was) g_mechAddOrig(veh, was);
         return;
     }
+    if (unsigned back = 0; ForGunLook(item, &back, true)) {
+        MechFitLog("gun part only looked at, not put on", item);
+        MechLook(0);
+        if (back) g_mechAddOrig(veh, back);
+        return;
+    }
     MechFitLog("put on part", item);
     if (wardhook::menuUp.load(std::memory_order_relaxed) && wardtabs::MechRearSlot(MechPartSlotSeh(item))) g_mechRearFit.store(GetTickCount64());
     MechLook(item);
@@ -305,6 +312,7 @@ void __fastcall MechDropHook(void* veh, unsigned slot) {
         if (!slot) return;
     }
     if (MechPartSlotSeh(slot) == kMaxSlot) g_maxDropped.store(slot), g_maxDropAt.store(GetTickCount64());
+    if (unsigned back = 0; ForGunLook(slot, &back, false)) return;
     if (g_mechLook.load() == slot) MechLook(0);
     ForLookDrop(slot);
     MechFitLog("clear slot", slot), g_mechDropOrig(veh, slot);

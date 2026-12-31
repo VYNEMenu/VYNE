@@ -1,13 +1,13 @@
 public:
 struct LpBar { shvi::ui::Page* page = nullptr; std::string filter; bool refill = false; int to = -1; };
-enum { LP_NONE = -1, LP_STAND = 0, LP_FAV = 1, LP_KEY = 2, LP_GUN = 3, LP_ITEM = 4, LP_COUNT = 5 };
+enum { LP_NONE = -1, LP_STAND = 0, LP_FAV = 1, LP_KEY = 2, LP_GUN = 3, LP_ITEM = 4, LP_TELE = 5, LP_COUNT = 6 };
 LpBar lp_[LP_COUNT];
 bool menuNow_ = false;
 void MenuNow() { ++listVersion, menuNow_ = true; }
 bool TakeMenuNow() { const bool b = menuNow_; menuNow_ = false; return b; }
 int lpNow_ = LP_NONE;
 void LpType(int k) {
-    if (lpNow_ != LP_NONE) { lp_[lpNow_].refill = true; if (lpNow_ != LP_STAND && lpNow_ != LP_GUN && lpNow_ != LP_ITEM) lp_[lpNow_].filter.clear(), lp_[lpNow_].to = 0; }
+    if (lpNow_ != LP_NONE) { lp_[lpNow_].refill = true; if (lpNow_ != LP_STAND && lpNow_ != LP_GUN && lpNow_ != LP_ITEM && lpNow_ != LP_TELE) lp_[lpNow_].filter.clear(), lp_[lpNow_].to = 0; }
     lpNow_ = k;
     if (k != LP_NONE) lp_[k].filter.clear(), lp_[k].refill = true, lp_[k].to = 0;
 }
@@ -24,7 +24,8 @@ void LpRow(int k, const char* what, const char* hint) {
 void LpFill(int k) {
     if (!lp_[k].page) return;
     lp_[k].page->Clear();
-    if (k == LP_STAND) StandFill(); else if (k == LP_FAV) FavFill(); else if (k == LP_GUN) GunFill(); else if (k == LP_ITEM) ItemFill(); else HkAddFill();
+    if (k == LP_STAND) StandFill(); else if (k == LP_FAV) FavFill(); else if (k == LP_GUN) GunFill(); else if (k == LP_ITEM) ItemFill(); else if (k == LP_TELE) TeleFill(); else HkAddFill();
+    if (QWords(lp_[k].filter).empty()) ScAgain(lp_[k].page);
 }
 void LpLive(shvi::ui::Menu& menu) {
     hkMenu_ = &menu;
@@ -33,7 +34,7 @@ void LpLive(shvi::ui::Menu& menu) {
         LpBar& b = lp_[k];
         const bool here = b.page && menu.IsOpen() && &menu.Current() == b.page;
         if (!here && lpNow_ == k) LpType(LP_NONE);
-        if (!here && (k == LP_GUN || k == LP_ITEM) && !b.filter.empty()) b.filter.clear(), b.refill = true;
+        if (!here && (k == LP_GUN || k == LP_ITEM || k == LP_TELE) && !b.filter.empty()) b.filter.clear(), b.refill = true;
         if (!b.refill) continue;
         b.refill = false;
         LpFill(k);
@@ -76,7 +77,7 @@ void LpFeatures(int k, std::vector<std::pair<std::string, std::string>>& out) {
 shvi::ui::Menu* hkMenu_ = nullptr;
 struct PkPair { const char* list; const char* go; };
 static constexpr PkPair kPick[] = {{"my.place", "my.place"}, {"tp.landmark", "tp.landmarkgo"}, {"leo8.int", "leo8.intgo"}, {"leo13.hid", "leo13.hidgo"},
-                                   {"leo10.loc", "leo10.locgo"}, {"tp.slot", "tp.load"}, {"leo30.place", "leo30.go"}, {"spawn.pedmodel", "spawn.ped"}};
+                                   {"leo10.loc", "leo10.locgo"}, {"leo30.place", "leo30.go"}, {"spawn.pedmodel", "spawn.ped"}};
 static std::uint32_t PkHash(const std::string& s) { std::uint32_t h = 2166136261u; for (const char c : s) h = (h ^ static_cast<unsigned char>(c)) * 16777619u; return h; }
 static std::string PkHex(const char* f, unsigned long long a) { char b[64]; std::snprintf(b, sizeof(b), f, a); return b; }
 static std::string PkVeh(ModelKey m) { return PkHex("veh:%llx", static_cast<unsigned long long>(m)); }
@@ -688,6 +689,7 @@ void HkAddFill() {
             }).Hint(how).Id("addon." + e.file);
         }
         if (all.empty()) p.Button("None found", [] {}).Dim(true);
+        ScPage(menu, p);
     }
     void AdTick() { if (adSeen_ >= 0 && adSeen_ != vyaddons::changed.load()) adSeen_ = vyaddons::changed.load(), MenuNow(); }
 void HkPages(shvi::ui::Menu& menu, shvi::ui::Page& set) {

@@ -114,6 +114,7 @@ void OwCarGo(const OwnedCar& c) {
 void OwCarSpawn(const OwnedCar& c) {
     if (!c.model) { OwnSay("THE GAME DOES NOT SAY WHICH CAR THIS IS"); return; }
     if (svCar_.stage) { OwnSay("WAIT, THE LAST CAR IS STILL BEING PUT TOGETHER", 3000); return; }
+    if (CarComing(c.model, [this, c] { OwCarSpawn(c); })) return;
     if (SpawnTooSoon()) return;
     SnapshotPreSpawn(ctx_);
     if (!CheatSpawnVehicle(c.model, SpawnKeepPrevious())) { OwnSay(cheatNote_.empty() ? "THE GAME DID NOT SPAWN THIS CAR" : cheatNote_); return; }
@@ -202,7 +203,7 @@ void OwLive(shvi::ui::Menu& menu) {
         if (owIn_[k] && !(k == 0 && !owGunAt_ && !gr_.stage)) { keep(); continue; }
         int at = owHere_[k] ? owCur_[k] : menu.Cursor();
         if (k == 0) OwGunsRead();
-        OwFill(k);
+        OwFill(k), ScAgain(owPage_[k]);
         if (owHere_[k] && !owRow_[k].empty()) {
             const auto& rows = owPage_[k]->Items();
             const auto it = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.label == owRow_[k]; });

@@ -199,13 +199,14 @@ void SvCarPut(const std::string& name, bool spawn) {
         if (ModelOf(ctx_.veh) != d.model) { SvSay("THIS SETUP IS FOR A " + SvUp(d.title) + ", YOU ARE IN ANOTHER CAR"); return; }
         car = ctx_.veh;
     } else {
+        if (CarComing(d.model, [this, name] { SvCarPut(name, true); })) return;
         if (SpawnTooSoon()) return;
         SvSay("BRINGING " + SvUp(name) + "...", 6000);
         SnapshotPreSpawn(ctx_);
         if (!CheatSpawnVehicle(d.model, SpawnKeepPrevious())) { SvSay("THE GAME DID NOT SPAWN THIS CAR"); return; }
         VgArm(d.model);
         for (int i = 0; i < 200 && !Valid(car); ++i) {
-            shvi::wait(0);
+            WaitDrawn();
             for (const Ref& v : Nearby(ctx_, SHVI_ENTITY_VEHICLE, 60.0f, true)) {
                 if (!Valid(v) || ModelOf(v) != d.model) continue;
                 if (std::none_of(preSpawnVeh_.begin(), preSpawnVeh_.end(), [&](const Ref& p) { return Same(p, v); })) { car = v; break; }
@@ -715,14 +716,16 @@ static bool SvKeep(const Feature& f) {
     auto is = [&](std::initializer_list<const char*> l) { for (const char* k : l) if (s == k) return true; return false; };
     if (f.kind == Kind::Toggle) {
         for (const char* p : {"phone.", "shop.", "cz.", "veh.door", "leo17.", "leo16.", "obj.", "body.", "fx.", "mny.anim", "guard."}) if (s.rfind(p, 0) == 0) return false;
-        return !is({"mech.anywhere", "mech.offparts", "mech.allparts", "story.skipto", "world.pause", "tp.noclip", "leo.freecam", "leo.hidehud", "leo.freehide", "leo.superman", "player.freeze", "player.autowalk",
+        return !is({"mech.anywhere", "mech.offparts", "mech.allparts", "story.skipto", "w8.tornado", "w8.portal", "world.pause", "tp.noclip", "leo.freecam", "leo.hidehud", "leo.freehide", "leo.superman", "player.freeze", "player.autowalk",
                     "player.nocollision", "veh.handbrake", "veh.burnout", "veh.alarm", "leo.vfreeze", "mny.lock", "mny.siren", "mny.morphnpc", "weapon.fitvariant", "mny.neon",
                     "leo.indl", "leo.indr", "veh.hazards", "veh.interiorlight"});
     }
     if (s.rfind("sky.", 0) == 0) return true;
+    if (s.rfind("w8.", 0) == 0) return s != "w8.vsize";
+    if (is({"auto.speed", "esp.colpolice", "esp.colenemy", "esp.colplayer", "esp.fill"})) return true;
     return is({"player.maxhealth", "player.regen", "player.maxwanted", "player.alpha", "player.moverate", "player.vprun", "mny.scale", "mny.height", "mny.walk", "leo.flyspeed", "tp.flyspeed", "tp.flyrun", "tp.flylift",
                "veh.boostkmh", "veh.nitropower", "veh.hornpower", "veh.jumppower", "veh.accel", "veh.brakes", "veh.power", "veh.toppower", "veh.maxkmh", "veh.steerbias", "mny.grip", "mny.vgravity", "mny.lights", "mny.neoncol",
-               "leo.rainbowspeed", "leo10.lift", "mny.dmgmult", "weapon.impact", "weapon.ammosize", "weapon.rapidspeed", "wep.head", "wep.enemy", "wep.rate", "wep.acc",
+               "leo.rainbowspeed", "leo10.lift", "mny.dmgmult", "weapon.impact", "weapon.ammosize", "weapon.rapidspeed", "world.streetpos",
                "leo11.power", "leo11.reach", "world.traffic", "world.peds", "world.vpslowmo", "time.scale", "time.dayspeed", "time.hour", "time.minute", "weather.type",
                "mny.weatherint", "mny.seastate", "sea.level", "sea.speed", "mny.gravity", "leo.waves", "leo9.esprange", "leo9.espmax", "leo9.espsnap", "radar.pulse", "esp.hlcolour", "esp.hlstyle", "radar.outlinewho", "leo9.cross",
                "leo9.crosscol", "misc.camshake", "misc.tcstrength", "leo8.tunit", "leo8.pedgodwho", "leo.freespeed", "leo.freefov", "leo.freeturn", "spawn.distance", "tp.step"});

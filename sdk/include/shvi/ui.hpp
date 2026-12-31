@@ -190,6 +190,17 @@ inline void Star(DrawList& out, float cx, float cy, float r, Color c, float aspe
             Rect(out, cx + x[i] * r / aspect, cy + (y - 0.91f / kRows) * r, (x[i + 1] - x[i]) * r / aspect, 1.82f / kRows * r, c);
     }
 }
+inline float Enter(DrawList& out, float right, float y, float h, Color c, float aspect) {
+    const float t = h * 0.17f, w = h * 1.35f / aspect, x = right - w, bar = y + h * 0.66f, headW = h * 0.52f / aspect, half = h * 0.34f;
+    Round(out, right - t / aspect, y, t / aspect, bar - y + t * 0.5f, t * 0.2f, c, c);
+    Round(out, x + headW * 0.8f, bar - t * 0.5f, w - headW * 0.8f, t, t * 0.2f, c, c);
+    constexpr int kSteps = 12;
+    for (int k = 1; k <= kSteps; ++k) {
+        const float in = headW * static_cast<float>(k - 1) / kSteps, up = half * static_cast<float>(k) / kSteps;
+        Round(out, x + in, bar - up, headW - in, up * 2.0f, 0.0f, c, c);
+    }
+    return w;
+}
 }
 
 inline float TextWidth(const std::string& s, float scale, int face, const Style& st) {
@@ -396,6 +407,8 @@ private:
     std::string title_;
 public:
     bool live = false;
+    int* category = nullptr;
+    bool shelf = false;
 private:
     std::vector<Item> items_;
 };
@@ -605,7 +618,10 @@ public:
         case Action::Left:
         case Action::Right: {
             const int dir = (a == Action::Right) ? +1 : -1;
-            if (it.kind == Item::Int || it.kind == Item::Float || it.kind == Item::Choice) Adjust(it, dir);
+            if (it.kind == Item::Int || it.kind == Item::Float || it.kind == Item::Choice) { Adjust(it, dir); break; }
+            if (f.page->category) {
+                for (const Item& c : items) if (c.kind == Item::Choice && c.ival == f.page->category) { Adjust(c, dir); break; }
+            } else if (f.page->shelf && stack_.size() > 1) Shelf(dir);
             break;
         }
         case Action::Select: Activate(it); break;
@@ -698,7 +714,7 @@ public:
         const std::string count = (st.clock.empty() ? std::string() : st.clock + "      ") + std::to_string(k) + " / " + std::to_string(total);
         const float cntW = TextWidth(count, st.subScale, st.boldFont, st);
         text(count, X + W - pad * 1.5f, mid(ty, barH, st.subScale), st.subScale, st.boldFont, st.subText, Align::Right);
-        const std::string title = upper(stack_.size() > 1 ? p.Title() : st.rootCaption);
+        const std::string title = p.shelf && stack_.size() > 1 ? "<  " + upper(p.Title()) + "  >" : upper(stack_.size() > 1 ? p.Title() : st.rootCaption);
         text(FitText(title, W - pad * 4.5f - cntW, st.itemScale * 1.08f, st.titleFont, st), X + pad * 1.5f, mid(ty, barH, st.itemScale * 1.08f),
              st.itemScale * 1.08f, st.titleFont, st.title, Align::Left);
 
@@ -745,6 +761,13 @@ public:
                 const float kx = on ? sx + swW - kw - (th - kh) * 0.5f / A : sx + (th - kh) * 0.5f / A;
                 shape::Round(out, kx, ky, kw, kh, kh * 0.5f, on ? st.knob : st.knobOff, on ? st.knob : st.knobOff, A, 5, 1);
                 right = sx - pad * 0.8f;
+            } else if (it.kind == Item::Button) {
+                if (!it.dim) {
+                    Color ec = sel ? (st.selValue.a ? st.selValue : st.accent) : st.textDim;
+                    if (ec.a > 0 && ec.a < 255) { const std::uint8_t a = ec.a; ec = shape::Mix(st.panel, ec, static_cast<float>(a) / 255.0f), ec.a = 255; }
+                    const float eh = hh * 0.23f;
+                    right -= shape::Enter(out, right, hy + (hh - eh) * 0.5f, eh, ec, A) + pad * 0.8f;
+                }
             } else {
                 std::string v = it.kind == Item::Submenu ? std::string(">") : ValueText(it, sel);
                 const float labelNeed = TextWidth(it.label, st.itemScale, st.boldFont, st) + pad * 2.6f;
@@ -865,6 +888,24 @@ private:
             if (!n++ || std::abs(i - m.cursor) < std::abs(at - m.cursor)) at = i;
         }
         return {at, n > 1};
+    }
+    void Shelf(int dir) {
+        Frame& up = stack_[stack_.size() - 2];
+        const auto& items = up.page->Items();
+        std::vector<int> all;
+        int at = -1;
+        for (int i = 0; i < static_cast<int>(items.size()); ++i) {
+            const Item& it = items[static_cast<std::size_t>(i)];
+            if (it.kind != Item::Submenu || !it.page || !it.page->shelf || it.page->Items().empty()) continue;
+            if (it.page == stack_.back().page) at = static_cast<int>(all.size());
+            all.push_back(i);
+        }
+        const int n = static_cast<int>(all.size());
+        if (at < 0 || n < 2) return;
+        up.cursor = all[static_cast<std::size_t>(((at + dir) % n + n) % n)];
+        Page* const to = items[static_cast<std::size_t>(up.cursor)].page;
+        unapplied_ = nullptr;
+        stack_.back() = {to, Settle(*to, 0, +1)};
     }
 
     void Tab(int dir) {

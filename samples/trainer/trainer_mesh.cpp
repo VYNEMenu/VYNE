@@ -264,12 +264,12 @@ bool Skip(const std::string& n) {
 }
 
 void SetReader(ReadFn fn) { g_read = fn; }
-int Prepare(u64 ped, u64 S) {
+static int PrepareAs(u64 ped, u64 S, bool animal) {
     ++g_tick;
     if (g_people.size() > 200) std::erase_if(g_people, [](const auto& p) { return g_tick - p.second.used > 2000; });
     Person& me = g_people[ped]; me.used = g_tick; me.parts.clear(); me.worn = false;
     const u64 wear = Get<u64>(Get<u64>(ped + 0x28) + 0x150); Head h;
-    if (!Ptr(wear) || !Ptr(S) || !ReadHead(S, h) || h.bones < 60) return 0;
+    if (!Ptr(wear) || !Ptr(S) || !ReadHead(S, h) || h.bones < (animal ? 8 : 60)) return 0;
     if (me.rig.sign != h.sign && !BuildRig(S, h, me.rig)) return 0;
     std::vector<std::pair<u64, std::string>> want, plain;
     const u32 n = Get<u32>(wear + 0x28); const u64 list = Get<u64>(wear + 0x30);
@@ -299,11 +299,56 @@ int Prepare(u64 ped, u64 S) {
     std::vector<u64> a, b;
     const auto has = [&](std::initializer_list<const char*> k) { return std::any_of(want.begin(), want.end(), [&](const auto& w) { return std::any_of(k.begin(), k.end(), [&](const char* s) { return w.second.find(s) != std::string::npos; }); }); };
     const bool whole = want.size() >= 5 && has({"head_"}) && has({"hand_", "glove"}) && has({"feet_", "shoes", "boots"});
-    const bool wa = ask(want, a) && whole, wb = ask(plain, b);
+    const bool wa = ask(want, a) && (whole || (animal && !want.empty())), wb = ask(plain, b);
     g_cv.notify_one();
     if (wa) { me.parts = std::move(a), me.worn = true; return 2; }
     if (wb) { me.parts = std::move(b); return 1; }
     return 0;
+}
+int Prepare(u64 ped, u64 S) { return PrepareAs(ped, S, false); }
+int PrepareAnimal(u64 ped, u64 S) { return PrepareAs(ped, S, true); }
+bool AddWorld(u64 ped, u64 S, const float ent[12], float dist, unsigned colour, std::vector<WorldVert>& out) {
+    const auto it = g_people.find(ped); if (it == g_people.end() || it->second.parts.empty()) return false;
+    Person& me = it->second; Head h;
+    if (!ReadHead(S, h) || (h.sign != me.rig.sign && !BuildRig(S, h, me.rig))) return false;
+    g_obj.resize(12ull * h.k), g_cur.resize(h.bones), g_have.assign(h.bones, 0);
+    if (!Rd(g_obj.data(), h.base + 48ull * h.k + 48, 48ull * h.k)) return false;
+    const Mat e = {{ent[0], ent[3], ent[6], 0, ent[1], ent[4], ent[7], 0, ent[2], ent[5], ent[8], 0}};
+    std::vector<std::shared_ptr<const Mesh>> ms;
+    { std::lock_guard<std::mutex> l(g_mu); for (u64 d : me.parts) if (const auto s = g_slots.find(d); s != g_slots.end() && s->second.mesh) ms.push_back(s->second.mesh); }
+    static std::vector<Mat> sk; static std::vector<std::array<float, 3>> pt;
+    for (const auto& m : ms) {
+        sk.assign(m->bones.size(), e);
+        for (std::size_t i = 0; i < m->bones.size(); ++i) if (const auto b = me.rig.at.find(m->bones[i]); b != me.rig.at.end()) sk[i] = Mul(e, Mul(Cur(me.rig, b->second), me.rig.inv[b->second]));
+        const Level& L = m->lv[!me.worn || dist < 14 ? 0 : dist < 40 ? 1 : 2];
+        pt.resize(L.v.size());
+        for (std::size_t i = 0; i < L.v.size(); ++i) {
+            const Vert& q = L.v[i]; float o[3] = {};
+            for (int k = 0; k < 3 && q.w[k] > 0; ++k) { const float* a = sk[q.b[k]].m; for (int r = 0; r < 3; ++r) o[r] += q.w[k] * (a[r * 4] * q.p[0] + a[r * 4 + 1] * q.p[1] + a[r * 4 + 2] * q.p[2] + a[r * 4 + 3]); }
+            pt[i] = {o[0], o[1], o[2]};
+        }
+        for (std::size_t i = 0; i + 2 < L.t.size(); i += 3) {
+            bool ok = true;
+            for (int k = 0; k < 3 && ok; ++k) { const auto &a = pt[L.t[i + k]], &b = pt[L.t[i + (k + 1) % 3]]; for (int r = 0; r < 3; ++r) ok = ok && std::fabs(a[r]) < 9.0f && std::fabs(a[r] - b[r]) < 0.9f; }
+            if (ok) for (int k = 0; k < 3; ++k) { const auto& a = pt[L.t[i + k]]; out.push_back({{a[0] + ent[9], a[1] + ent[10], a[2] + ent[11]}, colour}); }
+        }
+    }
+    return true;
+}
+void Tube(const float a[3], const float b[3], float thick, unsigned colour, std::vector<WorldVert>& out) {
+    float d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]}; const float n = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (n < 0.001f) d[0] = d[1] = 0, d[2] = 1; else for (float& x : d) x /= n;
+    const float h[3] = {std::fabs(d[2]) < 0.8f ? 0.0f : 1.0f, 0.0f, std::fabs(d[2]) < 0.8f ? 1.0f : 0.0f};
+    float s[3] = {d[1] * h[2] - d[2] * h[1], d[2] * h[0] - d[0] * h[2], d[0] * h[1] - d[1] * h[0]}; const float m = std::sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]); for (float& x : s) x /= m;
+    const float t[3] = {d[1] * s[2] - d[2] * s[1], d[2] * s[0] - d[0] * s[2], d[0] * s[1] - d[1] * s[0]};
+    constexpr int kRound = 14, kCap = 5;
+    const auto at = [&](int ring, int k) {
+        const bool far_ = ring > kCap; const float up = (far_ ? ring - kCap - 1 : ring - kCap) * 1.5707963f / kCap, g = k * 6.2831853f / kRound, r = thick * std::cos(up), l = thick * std::sin(up);
+        const float* c = far_ ? b : a; WorldVert v{{}, colour};
+        for (int i = 0; i < 3; ++i) v.at[i] = c[i] + d[i] * l + (s[i] * std::cos(g) + t[i] * std::sin(g)) * r;
+        return v;
+    };
+    for (int q = 0; q < 2 * kCap + 1; ++q) for (int k = 0; k < kRound; ++k) { const WorldVert w[4] = {at(q, k), at(q, k + 1), at(q + 1, k + 1), at(q + 1, k)}; for (int i : {0, 1, 2, 0, 2, 3}) out.push_back(w[i]); }
 }
 void Begin() { if (g_hi >= g_lo) std::fill(g_bits.begin() + static_cast<std::ptrdiff_t>(g_lo) * kStep, g_bits.begin() + static_cast<std::ptrdiff_t>(g_hi + 1) * kStep, 0ull); g_lo = kH, g_hi = -1; }
 bool Add(u64 ped, u64 S, const float ent[12], const View& v, float dist) {
@@ -346,6 +391,76 @@ void End(std::vector<Span>& out) {
             out.push_back({static_cast<float>(x) / kW, static_cast<float>(y) / kH, static_cast<float>(e - x) / kW, 1.0f / kH});
             x = n;
         }
+    }
+}
+template <class F> static void Runs(const u64* w, F each) {
+    const auto next = [&](int x, bool on) { while (x < kW) { const u64 b = (on ? w[x >> 6] : ~w[x >> 6]) >> (x & 63); if (b) return x + std::countr_zero(b); x = (x | 63) + 1; } return kW; };
+    for (int x = next(0, true); x < kW;) { const int e = next(x, false); each(x, e); x = next(e, true); }
+}
+void EndGlow(std::vector<Glow>& out) {
+    if (g_hi < g_lo) return;
+    constexpr int kGrow = 11;
+    const int lo = std::max(0, g_lo - kGrow), hi = std::min(kH - 1, g_hi + kGrow), rows = hi - lo + 1;
+    static std::vector<u64> cur, next, was;
+    cur.assign(g_bits.begin() + static_cast<std::ptrdiff_t>(lo) * kStep, g_bits.begin() + static_cast<std::ptrdiff_t>(hi + 1) * kStep);
+    was = cur; next.resize(cur.size());
+    const auto put = [&](const u64* w, int y, int h, int ring) { Runs(w, [&](int x, int e) { if (out.size() < 14000) out.push_back({{static_cast<float>(x) / kW, static_cast<float>(lo + y) / kH, static_cast<float>(e - x) / kW, static_cast<float>(h) / kH}, ring}); }); };
+    for (int y = 0; y < rows; ++y) put(&cur[static_cast<std::size_t>(y) * kStep], y, 1, 0);
+    for (int step = 1; step <= kGrow; ++step) {
+        const bool wide = step % 2 == 0;
+        for (int y = 0; y < rows; ++y) {
+            const u64 *w = &cur[static_cast<std::size_t>(y) * kStep], *up = y ? w - kStep : nullptr, *dn = y + 1 < rows ? w + kStep : nullptr; u64* o = &next[static_cast<std::size_t>(y) * kStep];
+            for (int i = 0; i < kStep; ++i) {
+                const u64 c = w[i], l = i ? w[i - 1] : 0, r = i + 1 < kStep ? w[i + 1] : 0;
+                u64 v = c | c << 1 | l >> 63 | c >> 1 | r << 63;
+                if (wide) v |= c << 2 | l >> 62 | c >> 2 | r << 62;
+                if (up) v |= up[i]; if (dn) v |= dn[i];
+                o[i] = v;
+            }
+        }
+        cur.swap(next);
+        const int ring = step == 2 ? 1 : step == 6 ? 2 : step == 11 ? 3 : 0;
+        if (!ring) continue;
+        const int tall = ring == 1 ? 1 : 2;
+        u64 band[kStep];
+        for (int y = 0; y < rows; y += tall) {
+            for (int i = 0; i < kStep; ++i) {
+                const std::size_t at = static_cast<std::size_t>(y) * kStep + i;
+                band[i] = cur[at] & ~was[at];
+                if (tall == 2 && y + 1 < rows) band[i] = (cur[at] | cur[at + kStep]) & ~(was[at] | was[at + kStep]);
+            }
+            put(band, y, std::min(tall, rows - y), ring);
+        }
+        was = cur;
+    }
+}
+void Shape(const View& v, const float (*world)[3], int n) {
+    float in[9][3], out[18][3]; int m = 0;
+    if (n < 3 || n > 8) return;
+    for (int i = 0; i < n; ++i) for (int r = 0; r < 3; ++r) { const float* a = v.m + r * 4; in[i][r] = a[0] * world[i][0] + a[1] * world[i][1] + a[2] * world[i][2] + a[3]; }
+    constexpr float kNear = 0.25f;
+    for (int i = 0; i < n; ++i) {
+        const float *a = in[i], *b = in[(i + 1) % n]; const bool x = a[2] >= kNear, y = b[2] >= kNear;
+        if (x) std::memcpy(out[m++], a, 12);
+        if (x != y) { const float t = (kNear - a[2]) / (b[2] - a[2]); for (int k = 0; k < 3; ++k) out[m][k] = a[k] + (b[k] - a[k]) * t; ++m; }
+    }
+    if (m < 3) return;
+    for (int i = 0; i < m; ++i) { const float w = std::max(out[i][2], kNear); out[i][0] = std::clamp(out[i][0] / w * kW, -90000.0f, 90000.0f), out[i][1] = std::clamp(out[i][1] / w * kH, -90000.0f, 90000.0f); }
+    for (int i = 1; i + 1 < m; ++i) Tri(out[0], out[i], out[i + 1]);
+}
+void Limb(const View& v, const float a[3], const float b[3], float thick) {
+    float p[2][3]; const float* w[2] = {a, b};
+    for (int i = 0; i < 2; ++i) { for (int r = 0; r < 3; ++r) { const float* m = v.m + r * 4; p[i][r] = m[0] * w[i][0] + m[1] * w[i][1] + m[2] * w[i][2] + m[3]; } if (p[i][2] < 0.3f) return; }
+    const float zoom = std::sqrt(std::max(0.05f, v.m[4] * v.m[4] + v.m[5] * v.m[5] + v.m[6] * v.m[6] - 0.25f));
+    constexpr float kWide = 1.5f;
+    float q[2][2], R[2];
+    for (int i = 0; i < 2; ++i) q[i][0] = p[i][0] / p[i][2] * kW, q[i][1] = p[i][1] / p[i][2] * kH, R[i] = std::min(200.0f, thick * zoom / p[i][2] * kH);
+    const float dx = (q[1][0] - q[0][0]) / kWide, dy = q[1][1] - q[0][1], l = std::max(0.001f, std::sqrt(dx * dx + dy * dy)), nx = -dy / l, ny = dx / l;
+    float c[4][2] = {{q[0][0] + nx * R[0] * kWide, q[0][1] + ny * R[0]}, {q[1][0] + nx * R[1] * kWide, q[1][1] + ny * R[1]}, {q[1][0] - nx * R[1] * kWide, q[1][1] - ny * R[1]}, {q[0][0] - nx * R[0] * kWide, q[0][1] - ny * R[0]}};
+    Tri(c[0], c[1], c[2]), Tri(c[0], c[2], c[3]);
+    for (int i = 0; i < 2; ++i) for (int k = 0; k < 10; ++k) {
+        const float s = 0.62832f * static_cast<float>(k), t = s + 0.62832f, e[2] = {q[i][0] + std::cos(s) * R[i] * kWide, q[i][1] + std::sin(s) * R[i]}, f[2] = {q[i][0] + std::cos(t) * R[i] * kWide, q[i][1] + std::sin(t) * R[i]};
+        Tri(q[i], e, f);
     }
 }
 void Stop() { std::unique_lock<std::mutex> l(g_mu); g_quit = true; g_cv.notify_all(); g_cv.wait(l, [] { return !g_run; }); }

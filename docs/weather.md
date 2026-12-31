@@ -52,6 +52,18 @@ Most sliders have the game's own value at the far left, so only what you change 
 - **Clear beach water on land**: swamps and lakes keep their own
 - **Sea level back to normal**
 
+## Water colours
+
+Off until you pick one: "The game's own" is the first choice.
+
+- **Sea and city water, Swamp water, Lakes, rivers and marshes**: a colour (14 to choose from) and how murky it is
+
+## Sky and sun colours
+
+- **Sky, round the sun, sunlight and moonlight, clouds, moon, night sky glow**: a colour each
+- **Sun size**: 0.2 to 10
+- **Hide the sun**
+
 ---
 
 [← World](world.md) · [All pages](README.md) · [Time →](time.md)

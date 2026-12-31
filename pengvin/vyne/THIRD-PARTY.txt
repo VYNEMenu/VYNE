@@ -1,23 +1,28 @@
 VYNE's own credits
 ==================
 
-ScriptHook VI - modpapi and contributors (native data: CC BY 4.0)
+ScriptHook VI - modpapi and contributors: the core VYNE is built on, and the native database (CC BY 4.0)
+Kerosene - ACDevkit and the Kerosene contributors (MIT): tornado and earthquake (Gamen0ut), bank vaults (Syarx), other parts
 Menyoo DX12 - joeplenty (MIT)
-Kerosene - ACDevkit and contributors (MIT)
-OpenRAGE (MIT)
-VIper - viper-community (GPL-3.0-or-later / LGPL-2.1-or-later)
-ExtendedShops - iMex6K (GPL-3.0)
-Z-ROX and Modmee - KLVS and contributors (GPL-3.0-or-later)
-VICBBE - fxceless (GPL-3.0)
-Open All Interiors - AvixWinner (GPL-3.0)
-Save Garage - NotHGM (GPL-3.0)
-gta6-mission-replay - PhialsBasement (GPL-3.0)
-rage.tools / vi-data - ragetools (rage.tools: MIT)
+VIper - viper-community (GPL-3.0-or-later / LGPL-2.1-or-later): natives and layouts
+ExtendedShops - iMex6K (GPL-3.0): shop screens
+Z-ROX and Modmee - KLVS and contributors (GPL-3.0-or-later): character looks
+gta6-mission-replay - PhialsBasement (GPL-3.0): mission replay
+Route Arrows - SpysyWeeb (MIT): the arrows on the road, in samples/trainer/routearrows
+rage.tools / vi-data - ragetools (rage.tools: MIT): lists of names
+Leonida - the list of hidden maps (hiddenmaps.dat)
 WebView2 - Microsoft; MinHook - Tsuda Kageyu; Dear ImGui - Omar Cornut; Zydis - zyantific
-Leonida - map catalogue (hiddenmaps.dat)
+
+IN THE WINDOWS DOWNLOAD, UNCHANGED
 VISE - letilav0 and contributors (MIT): mod loader and installer
 
-Of these, WebView2, Dear ImGui, MinHook and Zydis are not in this port.
+HOW SOMETHING WORKS WAS LEARNED FROM
+OpenRAGE (MIT)
+VICBBE - fxceless (GPL-3.0)
+Open All Interiors - AvixWinner (GPL-3.0)
+Save Garage - NotHGM (GPL-3.0): vehicle pictures, which are not in the download
+
+Of these, WebView2, Dear ImGui, MinHook, Zydis, VISE and Route Arrows' drawing are not in this port.
 
 Added by the port
 =================

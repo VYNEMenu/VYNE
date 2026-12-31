@@ -1,6 +1,7 @@
 #include "overlay_d3d12.h"
 
 #include "log.h"
+#include "worldfx.h"
 #include "shvi/shvi.h"
 
 #include <MinHook.h>
@@ -216,6 +217,7 @@ void ReleaseBuffers(Chain& c) {
         c.offscreenSrv = false;
     }
     c.built = false;
+    worldfx::ReleaseSized();
 }
 
 void SrvAlloc(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE* cpu, D3D12_GPU_DESCRIPTOR_HANDLE* gpu) {
@@ -701,7 +703,7 @@ void DrawFrame(void* p) {
         return;
     }
 
-    if (c.built && G->callbacks.empty() && !G->testPattern && !G->faultNextFrame && NothingToShow(c)) return;
+    if (c.built && G->callbacks.empty() && !G->testPattern && !G->faultNextFrame && !worldfx::Wants() && NothingToShow(c)) return;
     UINT i = sc3->GetCurrentBackBufferIndex();
     if (i >= c.buffers.size()) {
         return;
@@ -727,6 +729,16 @@ void DrawFrame(void* p) {
         Transition(c.offscreen, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET),
     };
     c.list->ResourceBarrier(composite ? 2 : 1, barriers);
+    if (worldfx::Wants()) {
+        worldfx::Target target{c.device, c.list, bb, rtv.ptr, d.Width, d.Height, static_cast<std::uint32_t>(d.Format), i, static_cast<std::uint32_t>(c.buffers.size()), composite, kScRgbWhite};
+        DWORD code = 0;
+        void* addr = nullptr;
+        if (!SehRun([](void* q) { worldfx::Draw(*static_cast<worldfx::Target*>(q)); }, &target, &code, &addr)) {
+            char why[96];
+            std::snprintf(why, sizeof(why), "fault 0x%08lX at %s", static_cast<unsigned long>(code), ModuleRva(addr).c_str());
+            worldfx::Off(why);
+        }
+    }
     D3D12_CPU_DESCRIPTOR_HANDLE imguiRtv = rtv;
     if (composite) {
         imguiRtv = c.offscreenRtvHeap->GetCPUDescriptorHandleForHeapStart();

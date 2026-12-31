@@ -65,7 +65,7 @@ void GunCats(shvi::ui::Menu& menu) {
         if (rows[c].empty() || c == kWCatN - 1) continue;
         std::stable_sort(rows[c].begin(), rows[c].end(), [](const Row& a, const Row& b) { return (a.rare != 0) != (b.rare != 0) ? !a.rare : a.name < b.name; });
         shvi::ui::Page& p = menu.AddPage(kWCats[c]);
-        gunCat_[c] = &p;
+        gunCat_[c] = &p, p.shelf = true;
         for (const Row& r : rows[c]) GunRow(p, r.name, r.give, r.rare, r.star);
     }
 }

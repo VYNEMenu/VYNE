@@ -10,6 +10,8 @@ bool PunchDone(const Ref& r) const { return std::any_of(pu_.done.begin(), pu_.do
 void PunchLaunch(const Ref& r, const Vec3& swing, const char* how) {
     if (PunchDone(r)) return;
     pu_.done.push_back(r);
+    PunchExtra(r);
+    if (!FeatOnId("mny.superpunch")) return;
     const Vec3 me = A::GET_ENTITY_COORDS(ctx_.ped, true), it = A::GET_ENTITY_COORDS(r, false), fw = A::GET_ENTITY_FORWARD_VECTOR(ctx_.ped);
     float x = it.x - me.x, y = it.y - me.y, l = std::sqrt(x * x + y * y);
     if (l > 0.05f && l < 60.0f) x /= l, y /= l; else x = fw.x, y = fw.y;

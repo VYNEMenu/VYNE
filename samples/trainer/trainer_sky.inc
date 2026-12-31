@@ -59,7 +59,8 @@ static const char* SkyHint(const std::string& id) {
 }
 static const char* SkyHead(const std::string& id) {
     static const char* const t[][2] = {{"weather.type", "Weather"}, {"sky.rain", "Rain and storm"}, {"sky.fog", "Fog"}, {"sky.cirrus", "Clouds and sky"},
-                                       {"sky.wind", "Wind and heat"}, {"mny.seastate", "Sea"}, {"mny.winddir", "Wind direction"}};
+                                       {"sky.wind", "Wind and heat"}, {"mny.seastate", "Sea"}, {"mny.winddir", "Wind direction"},
+                                       {"sky.wsea", "Water colours"}, {"sky.csky", "Sky and sun colours"}};
     for (const auto& h : t) if (id == h[0]) return h[1];
     return nullptr;
 }
@@ -109,6 +110,7 @@ void SkyWeatherRows() {
             if (f.kind == Kind::Float) f.f = 1.0f;
         }
         if (Feature* f = Find("sky.cloudheight")) f->i = 0;
+        W8SkyNormal();
         for (const char* id : {"weather.hold", "sky.freeze"}) if (Feature* f = Find(id); f && f->on) { f->on = false; if (f->run) f->run(c, *f); }
         if (Feature* f = Find("mny.weatherint")) f->f = 1.0f, mny::WeatherIntensity(1.0f);
         if (Feature* f = Find("mny.seastate")) f->i = -1, mny::SeaState(-1);
@@ -198,6 +200,7 @@ void SkyTick() {
     if (const Feature* f = Find("sky.gust"); f && f->i >= 0) put(1107, kSet, static_cast<float>(f->i) * 0.6f), put(1108, kSet, static_cast<float>(f->i));
     if (const Feature* f = Find("sky.temp"); f && f->i > f->imin) put(1136, kSet, static_cast<float>(f->i));
     if (num("sky.shimmer", p)) put(1200, kSet, p);
+    W8Sky(put);
     const Feature* up = Find("sky.cloudheight");
     const Feature* thick = Find("sky.cloudthick");
     const float upBy = up ? static_cast<float>(up->i) : 0.0f, deep = thick ? std::max(0.1f, thick->f) : 1.0f;

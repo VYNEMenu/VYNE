@@ -2,9 +2,10 @@
 
 <p align="center"><img src="images/world.png" alt="The World page in VYNE" width="380"></p>
 
-**On this page:** [Traffic chaos](#traffic-chaos) · [Population](#population) · [Nearby](#nearby) · [People nearby](#people-nearby) · [Cars nearby](#cars-nearby) · [Physics](#physics) · [Chaos](#chaos) · [Particles](#particles) · [Map](#map)
+**On this page:** [Traffic chaos](#traffic-chaos) · [Population](#population) · [Nearby](#nearby) · [People nearby](#people-nearby) · [Cars nearby](#cars-nearby) · [Physics](#physics) · [Chaos](#chaos) · [Particles](#particles) · [Pets](#pets) · [Tornado, earthquake, orbital strike](#tornado-earthquake-orbital-strike) · [Bank vaults](#bank-vaults) · [Street names](#street-names) · [Map](#map)
 
 - **Game speed**: 0.05 to 4
+- **World gravity**: 1 = normal (0.05 to 3)
 
 ## Traffic chaos
 
@@ -81,6 +82,33 @@
 - **Leave a trail behind me**
 - **Leave a lasting one 5 m ahead**
 - **Remove the lasting ones**
+
+## Pets
+
+- **Which pet**: 25 to choose from
+- **Call this pet**
+- **Pets: follow me, sit, stay here, go home**
+- **Pets: attack the one I look at**
+- **Pets defend you**
+- **Pets can't be hurt**
+
+## Tornado, earthquake, orbital strike
+
+- **Tornado** and its strength: 1 to 10
+- **Earthquake**, its strength (1 to 10) and how long it lasts (5 to 60 seconds)
+- **Orbital strike where you look**
+
+VYNE draws the Focus vision glow, the cracks in the ground, the portals, the orbital beam and the tornado itself, so they do not need a special build on Windows. The first time takes a few seconds. This is new and not yet tried in the game on every build: tell us if something looks wrong on yours. On **Linux** (PengVIn) they cannot be drawn yet.
+
+## Bank vaults
+
+- **Bank vaults open when you come near**
+- **No bank alarm**
+
+## Street names
+
+- **Show the street you are on**
+- **Where on the screen**: Bottom middle, Top middle, Above the map
 
 ## Map
 

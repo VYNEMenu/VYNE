@@ -1,15 +1,24 @@
-ScriptHook VI - modpapi and contributors (native data: CC BY 4.0)
+VYNE is GPL-3.0-or-later. It is made by Anh, the Linux port by Joshuu, and the menu
+keeping its place and the opened Home search by Lumice.
+
+CODE OR DATA IN VYNE
+ScriptHook VI - modpapi and contributors: the core VYNE is built on, and the native database (CC BY 4.0)
+Kerosene - ACDevkit and the Kerosene contributors (MIT): tornado and earthquake (Gamen0ut), bank vaults (Syarx), other parts
 Menyoo DX12 - joeplenty (MIT)
-Kerosene - ACDevkit and contributors (MIT)
+VIper - viper-community (GPL-3.0-or-later / LGPL-2.1-or-later): natives and layouts
+ExtendedShops - iMex6K (GPL-3.0): shop screens
+Z-ROX and Modmee - KLVS and contributors (GPL-3.0-or-later): character looks
+gta6-mission-replay - PhialsBasement (GPL-3.0): mission replay
+Route Arrows - SpysyWeeb (MIT): the arrows on the road, in samples/trainer/routearrows
+rage.tools / vi-data - ragetools (rage.tools: MIT): lists of names
+Leonida - the list of hidden maps (hiddenmaps.dat)
+WebView2 - Microsoft; MinHook - Tsuda Kageyu; Dear ImGui - Omar Cornut; Zydis - zyantific
+
+IN THE WINDOWS DOWNLOAD, UNCHANGED
+VISE - letilav0 and contributors (MIT): mod loader and installer
+
+HOW SOMETHING WORKS WAS LEARNED FROM
 OpenRAGE (MIT)
-VIper - viper-community (GPL-3.0-or-later / LGPL-2.1-or-later)
-ExtendedShops - iMex6K (GPL-3.0)
-Z-ROX and Modmee - KLVS and contributors (GPL-3.0-or-later)
 VICBBE - fxceless (GPL-3.0)
 Open All Interiors - AvixWinner (GPL-3.0)
-Save Garage - NotHGM (GPL-3.0)
-gta6-mission-replay - PhialsBasement (GPL-3.0)
-rage.tools / vi-data - ragetools
-WebView2 - Microsoft; MinHook - Tsuda Kageyu; Dear ImGui - Omar Cornut; Zydis - zyantific
-Leonida - map catalogue (hiddenmaps.dat)
-VISE - letilav0 and contributors (MIT): mod loader and installer
+Save Garage - NotHGM (GPL-3.0): vehicle pictures, which are not in the download

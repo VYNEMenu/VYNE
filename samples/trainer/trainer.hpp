@@ -130,6 +130,7 @@ void Start();
 }
 #include "trainer_pose.h"
 #include "trainer_mesh.h"
+#include "trainer_routearrows.h"
 #include <memory>
 #include <shellapi.h>
 #include "trainer_addons.inc"
@@ -152,6 +153,14 @@ inline std::atomic<bool> ready{false};
 inline std::atomic<unsigned> now{0};
 inline std::atomic<unsigned long long> ped{0};
 inline std::atomic<int> made{0};
+inline std::atomic<int> came{0}, lost{0};
+inline std::atomic<unsigned long long> model{0};
+inline std::atomic<int> refused{0}, dud{0};
+inline float at[3] = {};
+struct Item { unsigned long long object; unsigned id, gun; float at[3]; };
+inline Item items[64] = {};
+inline std::atomic<int> head{0};
+inline std::atomic<unsigned> gun{0};
 }  // namespace throwhook
 namespace foodhook {
 inline std::atomic<bool> ready{false};
@@ -191,8 +200,27 @@ inline std::atomic<float> want{1.0f};
 inline std::atomic<bool> ready{false};
 inline std::atomic<unsigned> steps{0};
 }
+namespace quietbank { inline std::atomic<bool> on{false}; }
+namespace placehook {
+struct Flight { float from[3] = {}, to[3] = {}; float seconds = 1.0f, angle = 0.0f; long long t0 = 0; std::uint64_t until = 0; bool lying = false; };
+inline std::atomic<std::uint64_t> car{0}, gun{0};
+inline std::atomic<float> extra{0.0f};
+inline std::atomic<unsigned> carHits{0}, gunHits{0};
+inline std::atomic<bool> ready{false};
+inline std::mutex mu;
+inline Flight flight;
+inline long long Clock() { LARGE_INTEGER t; QueryPerformanceCounter(&t); return t.QuadPart; }
+inline float Since(const Flight& f) { static const double hz = [] { LARGE_INTEGER q; QueryPerformanceFrequency(&q); return static_cast<double>(q.QuadPart); }(); return static_cast<float>(static_cast<double>(Clock() - f.t0) / hz); }
+inline float Part(const Flight& f) { return std::clamp(Since(f) / f.seconds, 0.0f, 1.0f); }
+inline void Where(const Flight& f, float* p, float* angle) {
+    const float k = Part(f), arc = f.lying ? 0.0f : 4.0f * k * (1.0f - k) * std::min(0.7f, f.seconds * 0.5f), dx = f.to[0] - f.from[0], dy = f.to[1] - f.from[1], n = std::max(0.01f, std::sqrt(dx * dx + dy * dy));
+    p[0] = f.from[0] + dx * k + dy / n * arc, p[1] = f.from[1] + dy * k - dx / n * arc, p[2] = f.from[2] + (f.to[2] - f.from[2]) * k;
+    *angle = f.lying ? f.angle : Since(f) * 24.0f;
+}
+}
 namespace skyhook {
-inline constexpr int kVar[] = {486, 487, 488, 489, 490, 491, 513, 514, 515, 516, 523, 524, 398, 500, 501, 504, 1207, 1208, 1211, 1212, 1217, 1218, 1221,
+inline constexpr int kVar[] = {0, 1, 2, 433, 434, 435, 436, 437, 438, 454, 455, 456, 459, 461, 467, 468, 469, 579, 580, 581, 584, 585, 586, 1284, 1285, 1286, 1287, 1288, 1289, 1290,
+                               486, 487, 488, 489, 490, 491, 513, 514, 515, 516, 523, 524, 398, 500, 501, 504, 1207, 1208, 1211, 1212, 1217, 1218, 1221,
                                535, 536, 572, 573, 574, 604, 605, 4, 5, 470, 471, 473, 475, 476, 477, 1107, 1108, 1118, 1119, 1120, 1121, 1136, 1147, 1148, 1200};
 enum Op : std::uint64_t { kSet = 1, kTimes = 2, kLeast = 3 };
 inline std::atomic<std::uint64_t> want[std::size(kVar)] = {};
@@ -258,6 +286,18 @@ struct FcStep {
     double mean = 0, rest = 0;
 };
 inline FcStep fcStep;
+struct DvStep {
+    std::mutex mu;
+    std::atomic<void*> cam{nullptr};
+    std::atomic<unsigned> handle{0}, steps{0};
+    std::atomic<unsigned long long> seen{0};
+    unsigned long long car = 0, until = 0;
+    float side = 0, back = 0, up = 0, ahead = 0, look = 0, lookSide = 0, ease = 0, floor = -1000.0f;
+    bool above = false, fresh = true;
+    double off[3] = {};
+    long long last = 0;
+};
+inline DvStep dvStep;
 inline void FcAxes(double pitch, double roll, double yaw, float* ax) {
     const double cp = std::cos(pitch), sp = std::sin(pitch), cr = std::cos(roll), sr = std::sin(roll), cy = std::cos(yaw), sy = std::sin(yaw);
     const double v[3][3] = {{cr, sp * sr, -cp * sr}, {0, cp, sp}, {sr, -sp * cr, cp * cr}};
@@ -3253,6 +3293,8 @@ struct HashName {
 #include "trainer_mny_morphs.inc"
 #include "trainer_mny.inc"
 #include "trainer_seaplan.inc"
+#include "trainer_streetnames.inc"
+#include "trainer_lua.inc"
 #include "trainer_mny_vehdata.inc"
 #include "trainer_vehenglish.inc"
 #include "trainer_mny_veh.inc"
@@ -3442,6 +3484,15 @@ public:
             return static_cast<std::uint32_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
         };
         Register();
+        std::erase_if(features_, [](const Feature& f) { return TakenOut(f.id); });
+    }
+    static bool TakenOut(const std::string& id) {
+        static const char* const kIds[] = {"leo.recruit", "leo.dismiss", "mny.horde", "mny.hordeclear", "mny.wavestart", "mny.wavestop", "mny.aimbot", "mny.triggerbot", "mny.nightvision", "mny.thermal",
+                                           "mny.moon", "mny.gravitynormal", "world.gravity", "leo8.ghost", "mny.fireworks", "leo.superman", "player.freeze", "player.autowalk", "leo8.pedgod", "leo8.pedgodwho",
+                                           "weapon.hide", "weapon.keepdrop", "leo8.nextgun", "mny.paintr", "mny.paintg", "mny.paintb", "mny.paintapply"};
+        for (const char* k : kIds) if (id == k) return true;
+        for (const char* k : {"guard.", "leo14.", "leo16.", "leo17."}) if (id.rfind(k, 0) == 0) return true;
+        return false;
     }
     void SetExists(Exists e) { exists_ = std::move(e); }
     void SetClock(Clock c) { clock_ = std::move(c); }
@@ -3504,8 +3555,14 @@ public:
                 f.missing += "script_function_call (host ABI 1.6)";
             }
             f.available = f.missing.empty() && haveCore_ && f.weakest != Conf::Denied && (!f.blocked || settings.runBlocked);
-            f.experimental = !f.checked && (f.guess || f.scriptCall || static_cast<int>(f.weakest) > static_cast<int>(Conf::Inferred));
+            f.experimental = !f.checked && !KnownGood(f.id) && (f.guess || f.scriptCall || static_cast<int>(f.weakest) > static_cast<int>(Conf::Inferred));
         }
+    }
+    static bool KnownGood(const std::string& id) {
+        static const char* const k[] = {"mech.open", "mech.any", "mech.allparts", "veh.refuel", "player.wardrobeopen", "player.wardrobeall", "player.playas", "player.becomepick", "player.model",
+                                        "leo.freecam", "tp.noclip", "tp.waypoint", "world.deletevehicles", "weapon.telekinesis"};
+        for (const char* x : k) if (id == x) return true;
+        return id.compare(0, 6, "shape.") == 0;
     }
     bool Usable(const Feature& f) const { return f.available && (!f.experimental || settings.allowExperimental); }
 
@@ -3595,6 +3652,12 @@ public:
         DayTick(now, follow ? 1.0f : times);
         if (now < clockAt_) return;
         clockAt_ = now + 250;
+        const auto showClock = [this] {
+            if (!exists_("GET_CLOCK_HOURS") || !exists_("GET_CLOCK_MINUTES")) return;
+            if (Feature* h = Find("time.hour")) h->i = std::clamp(static_cast<int>(A::GET_CLOCK_HOURS()), 0, 23);
+            if (Feature* m = Find("time.minute")) m->i = std::clamp(static_cast<int>(A::GET_CLOCK_MINUTES()), 0, 59);
+        };
+        if (!follow) showClock();
         if (day && day->available) {
             const bool own = follow || times != 1.0f;
             if (own && !clockFirst_) clockFirst_ = std::clamp(static_cast<int>(A::GET_MILLISECONDS_PER_GAME_MINUTE()), 100, 120000);
@@ -3616,11 +3679,14 @@ public:
 #endif
             const int is = A::GET_CLOCK_HOURS() * 60 + A::GET_CLOCK_MINUTES(), pc = lt.tm_hour * 60 + lt.tm_min;
             if (is != pc) A::SET_CLOCK_TIME(lt.tm_hour, lt.tm_min, lt.tm_sec, false);
+            if (Feature* h = Find("time.hour")) h->i = lt.tm_hour;
+            if (Feature* m = Find("time.minute")) m->i = lt.tm_min;
         }
     }
 
 #include "trainer_cost.inc"
     public:
+    static inline std::function<void()> keepDrawn_;
     bool MechNearCar() {
         if (!exists_("GET_PLAYERS_LAST_VEHICLE")) return false;
         const Ref car = static_cast<Ref>(A::GET_PLAYERS_LAST_VEHICLE());
@@ -3669,6 +3735,8 @@ public:
         ShopTestTick();
         { static const int k = CostSlot("ShopTestTick"); CostMark(k); }
         GuardStep();
+        { static const int k = CostSlot("Wave08"); CostMark(k); }
+        W8Tick();
         { static const int k = CostSlot("GuardStep"); CostMark(k); }
         CarTpStep();
         { static const int k = CostSlot("CarTpStep"); CostMark(k); }
@@ -3697,6 +3765,10 @@ public:
 #ifdef _WIN32
         SeaTick();
         { static const int k = CostSlot("SeaTick"); CostMark(k); }
+        Undo263Tick();
+        { static const int k = CostSlot("Undo263Tick"); CostMark(k); }
+        ScriptTick();
+        { static const int k = CostSlot("ScriptTick"); CostMark(k); }
 #endif
         KeepWeaponsTick();
         { static const int k = CostSlot("KeepWeaponsTick"); CostMark(k); }
@@ -3707,6 +3779,7 @@ public:
         if (scanReq_) { scanReq_ = false; ScanInventory(); }
         GiveAllTick();
         { static const int k = CostSlot("GiveAllTick"); CostMark(k); }
+        CarWaitTick();
         SavesTick();
         { static const int k = CostSlot("SavesTick"); CostMark(k); }
         GcTick();
@@ -3716,7 +3789,7 @@ public:
         ClockTick();
         { static const int k = CostSlot("ClockTick"); CostMark(k); }
         FbTick();
-        FtTick();
+        FtTick(), FtFollow();
         { static const int k = CostSlot("FbTick"); CostMark(k); }
         TkTick();
         { static const int k = CostSlot("TkTick"); CostMark(k); }
@@ -3800,6 +3873,7 @@ public:
         AutovyTick();
         { static const int k = CostSlot("AutovyTick"); CostMark(k); }
         OutlineTick();
+        WorldSend();
         { static const int k = CostSlot("OutlineTick"); CostMark(k); }
         { const Feature* pp = Find("phone.probe"); phoneprobe::Tick(pp && pp->on); }
         {
@@ -3947,8 +4021,9 @@ public:
         static const char* const kIds[] = {
                                            "mny.tattzone", "mny.tattoo", "mny.tattsearch", "mny.tattapply", "mny.tattzoneoff", "mny.tattalloff",
                                            "look.hair", "look.hairsearch", "look.haircol", "look.haircolsearch", "look.makeup", "look.makeupsearch",
-                                           "world.gravity", "spawn.object", "spawn.deletepeds", "spawn.deletevehicles", "mny.lock",
-                                           "leo.autoflip", "leo.tint", "veh.warpnearest", "time.holdscale", "time.scale", "tp.waypoint"};
+                                           "mny.gravity", "spawn.object", "spawn.deletepeds", "spawn.deletevehicles", "mny.lock",
+                                           "leo.autoflip", "leo.tint", "veh.warpnearest", "time.holdscale", "time.scale", "tp.waypoint",
+                                           "tp.marker", "my.place", "tp.landmark", "tp.landmarkgo", "tp.landmarkadd", "tp.landmarkwaypoint", "tp.landmarkreload", "leo.tpveh", "leo.tpup", "leo.space"};
         static const char* const kPrefixes[] = {"mny.morph", "body.s", "cmd."};
         for (const char* k : kIds) if (id == k) return true;
         for (const char* k : kPrefixes) if (id.rfind(k, 0) == 0) return true;
@@ -3958,7 +4033,7 @@ public:
         struct Group { Category cat; const char* title; std::vector<const char*> ids; };
         using C = Category;
         static const std::vector<Group> kSections = {
-            {C::Player, "Player Mods", {"player.god", "player.heal", "player.vitals", "player.keepvitals", "player.maxhealth", "player.regen", "player.vpstamina", "player.breath", "player.abilityfull", "player.proofs", "player.proofbullet", "player.prooffire", "player.proofexpl", "player.prooffall", "player.proofmelee", "player.proofveh", "player.onlyplayerdamage", "player.noragdoll", "player.clean", "player.extinguish", "player.suicide"}},
+            {C::Player, "Player Mods", {"player.god", "player.heal", "player.vitals", "player.keepvitals", "player.maxhealth", "player.regen", "player.vpstamina", "player.breath", "player.abilityfull", "player.proofs", "player.proofbullet", "player.prooffire", "player.proofexpl", "player.prooffall", "player.proofmelee", "player.proofveh", "player.onlyplayerdamage", "player.noragdoll", "player.clean", "player.extinguish", "player.suicide", "player.safecodes"}},
             {C::Player, "Player Mods||Movement", {"mny.superrun", "mny.superswim", "player.nocollision"}},
             {C::Player, "Player Stats", {"story.crimfreeze", "story.crimjason", "story.crimlucia", "story.irrstage", "story.irrread", "story.relationship", "stat.bond", "stat.show", "stat.sleep", "stat.food", "stat.fresh", "stat.weight", "stat.muscle", "stat.cardio", "stat.focus", "stat.stamina", "stat.drain", "stat.refill", "stat.heal", "stat.drunk", "stat.dirt", "stat.clean", "player.vitalindex", "player.vitalvalue", "stat.rawno", "stat.rawval"}},
             {C::Player, "No Restrictions", {"player.safecars", "player.safearms", "player.shootany"}},
@@ -3975,7 +4050,9 @@ public:
             {C::Player, "Items + Money", {"item.search", "player.cashamount", "player.givecash", "player.givebuck", "item.past"}},
             {C::Player, "Wanted level", {"player.clearwanted", "player.clearheat", "player.keepheatoff", "player.vpnowanted", "player.setwanted", "player.maxwanted", "player.ignored", "player.policeignore"}},
             {C::World, "Traffic chaos", {"mny.antigrav"}},
-            {C::Teleport, "Trains", {"mny.train"}},
+            {C::World, "Pets", {"w8.pet", "w8.petcall", "w8.petfollow", "w8.petsit", "w8.petstay", "w8.petattack", "w8.pethome", "w8.petguard", "w8.petgod"}},
+            {C::World, "Tornado, earthquake, orbital strike", {"w8.tornado", "w8.tornadopower", "w8.quake", "w8.quakepower", "w8.quaketime", "w8.orbital"}},
+            {C::World, "Bank vaults", {"w8.vault", "w8.vaultquiet"}},
             {C::Vehicle, "Driving", {}},
             {C::Vehicle, "Driving|Speed & power", {"veh.accel", "veh.power", "veh.toppower", "veh.brakes", "veh.grip"}},
             {C::Vehicle, "Driving|Speed & power||Nitro and boost", {"veh.nitro", "veh.nitropower", "veh.boost", "veh.boostkmh"}},
@@ -3987,7 +4064,10 @@ public:
             {C::Vehicle, "Driving|Horn Boost, Jumps & Car Guns", {"mny.hornboost", "veh.hornpower", "mny.carjump", "veh.jumppower", "leo.hop", "mny.jumparound"}},
             {C::Vehicle, "Driving|Horn Boost, Jumps & Car Guns||Car guns, pick one in the weapon wheel", {"veh.gun1", "veh.gun2", "veh.gun3", "veh.gun4", "veh.gun5", "veh.gun6", "veh.gun7", "veh.gun8"}},
             {C::Vehicle, "Driving|Horn Boost, Jumps & Car Guns||Flip, burnout, freeze and hide", {"veh.autoflip", "veh.flip", "veh.burnout", "leo.vfreeze", "veh.invisible"}},
-            {C::Vehicle, "Driving|Autopilot", {"leo.drivewp", "leo.drivewander", "leo.drivestop"}},
+            {C::Vehicle, "Driving|Autopilot", {"leo.drivewp", "leo.drivewander", "leo.drivestop", "auto.speed", "auto.skip"}},
+            {C::Vehicle, "Driving|Road arrows", {"w8.route", "w8.routecol", "w8.routesize", "w8.routeopacity"}},
+            {C::Vehicle, "Driving|Cameras", {"w8.drivecam", "w8.noidle"}},
+            {C::Vehicle, "Driving|Vehicle size", {"w8.vsize"}},
             {C::Vehicle, "Driving|Condition", {"veh.clean", "veh.fixtyres", "veh.refuel", "veh.inffuel", "veh.bursttyres", "veh.extinguish", "veh.explode", "veh.wreck", "veh.delete"}},
             {C::Vehicle, "Protection", {"leo.bptyres", "veh.god", "veh.ghost", "veh.repair", "veh.repairkeep", "veh.autorepair", "leo.novisdmg", "leo.wheels"}},
             {C::Vehicle, "Vehicle Options", {"veh.spawninside", "veh.spawnclean", "veh.delprev", "veh.repair", "veh.tracker", "veh.autotracker", "veh.ejectdriver", "veh.explode", "veh.delete"}},
@@ -3995,10 +4075,9 @@ public:
             {C::Weapons, "Ammo, damage and explosions", {
                                                          "weapon.infclip", "weapon.fullauto", "weapon.rapid", "weapon.rapidspeed", "weapon.autorefill",
                                                          "weapon.impact", "weapon.ammosize", "weapon.accurate", "weapon.slowaim",
-                                                         "weapon.launcher", "weapon.telegun", "leo11.grav", "leo11.power", "weapon.telekinesis", "weapon.tklaunch", "weapon.tkcalm", "mny.explammo", "mny.fireammo", "mny.explmelee",
-                                                         "mny.onehit", "mny.dmgmult", "mny.tranq", "weap.dismember", "mny.nodegrade",
-                                                         "weapon.refill", "weapon.maxammo", "weapon.removeammo", "mny.clean", "mny.soot", "mny.dirt", "mny.rust"}},
-            {C::Teleport, "More places", {"my.place"}},
+                                                         "weapon.launcher", "weapon.telegun", "leo11.grav", "leo11.power", "weapon.telekinesis", "weapon.tklaunch", "weapon.tkcalm", "mny.explmelee",
+                                                         "mny.onehit", "mny.dmgmult", "weap.dismember",
+                                                         "weapon.refill", "weapon.maxammo", "weapon.removeammo"}},
             {C::Story, "Progress", {"story.current", "player.passmission", "player.savenow", "story.skipcutscene", "story.autoskipcut", "story.skipcheckpoint"}},
             {C::Story, "Skip missions", {"story.skipcount", "story.skipto"}},
             {C::Story, "Mission Replay", {"ms.open", "ms.openstart", "ms.openskip", "ms.group", "ms.mission", "ms.start", "ms.skip", "ms.upto", "ms.stop"}},
@@ -4015,11 +4094,15 @@ public:
             {C::Spawn, "Peds", {"spawn.psearch", "spawn.pedmodel", "spawn.pedcount", "spawn.pedlook", "spawn.ped", "spawn.pedcopy", "spawn.clone", "spawn.pedai", "spawn.pbrowse"}},
             {C::Spawn, "Items", {}},
             {C::Spawn, "Story characters", {"spawn.character", "spawn.charspawn", "spawn.charbring", "spawn.chardespawn"}},
-            {C::Teleport, "Quick", {"teleport.tosecond", "tp.clearwaypoint", "tp.step", "tp.forward", "tp.up", "tp.down",
+            {C::Teleport, "Teleports", {"tp.search"}},
+            {C::Teleport, "Quick", {"tp.autowaypoint", "tp.automarker", "teleport.tosecond", "tp.clearwaypoint", "tp.step", "tp.forward", "tp.up", "tp.down",
                                     "tp.noclip", "tp.flyspeed", "tp.flyrun", "tp.flylift", "tp.flylevel", "tp.heading"}},
-            {C::Teleport, "World landmarks", {"tp.landmark", "tp.landmarkgo", "tp.landmarkadd", "tp.landmarkwaypoint", "tp.landmarkreload"}},
-            {C::Teleport, "Saved positions", {"tp.slot", "tp.save", "tp.load"}},
+            {C::Teleport, "Interiors", {"leo8.int", "leo8.intsearch", "leo8.intgo", "leo8.iset", "leo8.iseton", "leo8.isetoff"}},
             {C::Teleport, "Coordinates", {"tp.x", "tp.y", "tp.z", "tp.fill", "tp.go", "tp.streamed", "tp.streamedstop"}},
+            {C::Teleport, "IPL Menu", {"leo30.place", "leo30.go", "leo30.back"}},
+            {C::Teleport, "IPL Menu||Hidden maps", {"leo13.hid", "leo13.hidgo", "leo13.hidoff"}},
+            {C::Teleport, "IPL Menu||All map sets", {"leo13.scan", "leo13.set", "leo13.setsearch", "leo13.seton", "leo13.setoff"}},
+            {C::Teleport, "Saved locations", {"leo10.loc", "leo10.locgo", "leo10.locsave", "leo10.locdel", "leo10.locreload"}},
             {C::World, "Population", {"world.traffic", "world.holdtraffic", "world.peds", "world.holdpeds", "world.holdambient",
                                       "world.flee", "world.nocops", "world.notrains", "world.noboats"}},
             {C::World, "Nearby", {"world.radius", "world.cleararea", "world.killpeds", "world.freezepeds", "world.deletepeds",
@@ -4027,8 +4110,8 @@ public:
                                   "world.stopfires"}},
             {C::World, "Physics", {"world.explosiontype", "world.explosion", "world.pause"}},
             {C::World, "Map", {"world.unlockmap"}},
+            {C::World, "Street names", {"world.streets", "world.streetpos"}},
             {C::Misc, "Powers", {"leo.superjump", "leo.forcefield", "leo.magnet", "leo.parachute", "leo.drunk"}},
-            {C::Teleport, "Fun", {"leo.tpveh", "leo.tpup", "leo.space"}},
             {C::World, "People nearby", {"leo.hands", "leo.cower", "leo.riot", "leo.hateme", "leo.calm", "leo.pedfire", "leo.pedsky", "leo.revive"}},
             {C::World, "Cars nearby", {"leo.alarms", "leo.enginesoff", "leo.bursttyres", "leo.carfire", "leo.freezecars"}},
             {C::World, "Chaos", {"leo.blackhole", "leo.meteors", "leo.lightning", "leo.storm", "leo.blackout", "leo.waves"}},
@@ -4040,17 +4123,12 @@ public:
             {C::Vehicle, "Customize Vehicle|Vehicle Controls|Lights", {"veh.lights", "veh.fullbeam", "veh.interiorlight", "veh.hazards", "leo.indl", "leo.indr", "mny.lights"}},
             {C::Vehicle, "Customize Vehicle|Vehicle Controls|Doors & windows", {"veh.locks", "mny.lock", "veh.opendoors", "veh.closedoors", "veh.door0", "veh.door1", "veh.door2", "veh.door3", "veh.door4", "veh.door5", "veh.breakdoors", "leo.windown", "leo.winup", "leo.winoff"}},
             {C::Vehicle, "Customize Vehicle|Vehicle Controls|Engine & sound", {"veh.engine", "veh.keepengine", "veh.alarm", "mny.siren", "veh.mutesiren", "mny.radiomute"}},
-            {C::Vehicle, "Customize Vehicle|Extras", {"veh.shuffleseat", "leo8.trattach", "leo8.trdetach", "leo10.air", "leo10.lift", "leo10.water", "veh.notracker", "veh.driveonwater", "veh.own", "veh.warpnearest", "veh.convoy", "veh.convoyoff"}},
-            {C::Weapons, "Weapon editor", {"wep.head", "wep.enemy", "wep.rate", "wep.acc", "shop.recweapon"}},
+            {C::Vehicle, "Customize Vehicle|Extras", {"veh.shuffleseat", "leo8.trattach", "leo8.trdetach", "leo10.air", "leo10.lift", "leo10.water", "veh.notracker", "veh.driveonwater", "veh.own", "veh.warpnearest"}},
+            {C::Weapons, "Throw & portals", {"w8.throwgun", "w8.throwkey", "w8.throwback", "w8.portal", "w8.portala", "w8.portalb", "w8.portaloff"}},
             {C::Spawn, "Place objects", {"obj.group", "obj.prop", "obj.search", "obj.spawn", "spawn.objectcopy", "obj.grab", "obj.hold", "obj.dist", "obj.height", "obj.turn", "obj.ground", "obj.freeze", "obj.solid", "obj.alpha", "obj.copy", "obj.delete", "obj.drop"}},
             {C::World, "Particles", {"fx.set", "fx.load", "fx.list", "fx.pick", "fx.search", "fx.size", "fx.once", "fx.feet", "fx.trail", "fx.loop", "fx.clear"}},
-            {C::Teleport, "Interiors", {"leo8.int", "leo8.intsearch", "leo8.intgo", "leo8.iset", "leo8.iseton", "leo8.isetoff"}},
             {C::Misc, "Overlay", {"leo8.overlay", "leo8.tunit", "leo28.budget", "leo28.info"}},
-            {C::Teleport, "IPL Menu: Leonida places (load and go)", {"leo30.place", "leo30.go", "leo30.back"}},
-            {C::Teleport, "IPL Menu: hidden maps", {"leo13.hid", "leo13.hidgo", "leo13.hidoff"}},
-            {C::Teleport, "IPL Menu: all map sets", {"leo13.scan", "leo13.set", "leo13.setsearch", "leo13.seton", "leo13.setoff"}},
-            {C::Teleport, "Saved locations", {"leo10.loc", "leo10.locgo", "leo10.locsave", "leo10.locdel", "leo10.locreload"}},
-            {C::Misc, "ESP and crosshair", {"radar.outline", "esp.hlcolour", "radar.pulse", "radar.outlinewho", "esp.hlstyle", "misc.pedesp", "leo9.esphp", "leo9.espweapon", "leo9.esprel", "leo9.esprange", "leo9.espmax", "leo9.cross", "leo9.crosscol"}},
+            {C::Misc, "ESP and crosshair", {"radar.outline", "esp.hlcolour", "esp.colpolice", "esp.colenemy", "esp.colplayer", "esp.hlstyle", "esp.fill", "radar.pulse", "radar.outlinewho", "misc.pedesp", "leo9.esphp", "leo9.espweapon", "leo9.esprel", "leo9.esprange", "leo9.espmax", "leo9.cross", "leo9.crosscol"}},
             {C::Misc, "Free camera", {"leo.studio", "leo.freezestudio", "leo.freecam", "leo.freezecam", "leo.hidehud", "leo.freehide", "leo.freespeed", "leo.freeturn", "leo.freefov", "leo.freetilt", "leo.freego"}},
             {C::Misc, "Screen and sound", {"misc.camshake", "misc.stopshake", "misc.clearfx", "misc.tcstrength", "misc.radionext"}},
             {C::Misc, "Shader debug", {"misc.shaderhud", "misc.shaderreport", "misc.shaderfails"}},
@@ -4171,10 +4249,10 @@ public:
         pages[static_cast<int>(Category::Time)]->live = true;
         pages[static_cast<int>(Category::Weather)]->live = true;
         Page& set = menu.AddPage("SETTINGS");
-        rootEntries_.clear();
+        rootEntries_.clear(), scHere_.clear(), scBuilt_.clear();
         Page& vsPage = menu.AddPage("Vehicle Spawner");
         HkLoad();
-        lp_[LP_GUN].page = nullptr, gunRows_.clear(), lp_[LP_ITEM].page = nullptr, itemRows_.clear(), rmPage_[0] = rmPage_[1] = nullptr, owPage_[0] = owPage_[1] = nullptr, owIn_[0] = owIn_[1] = false, hkMenu_ = &menu;
+        lp_[LP_GUN].page = nullptr, gunRows_.clear(), lp_[LP_ITEM].page = nullptr, itemRows_.clear(), lp_[LP_TELE].page = nullptr, rmPage_[0] = rmPage_[1] = nullptr, owPage_[0] = owPage_[1] = nullptr, owIn_[0] = owIn_[1] = false, hkMenu_ = &menu;
         lp_[LP_FAV].page = &menu.AddPage("Favourites");
         rootEntries_.push_back({"Favourites", lp_[LP_FAV].page, "The features you picked, and a search to add more"});
         static constexpr Category kHome[] = {Category::Player, Category::Vehicle, Category::Weapons, Category::Teleport, Category::Spawn,
@@ -4199,7 +4277,7 @@ public:
         }
         for (auto& f : features_)
             if (SearchOnly(f.id) && f.id.rfind("cmd.", 0) != 0) {
-                findLabels_.push_back(f.label + "   [" + CategoryName(f.cat) + (f.id == "tp.waypoint" || f.id == "time.scale" ? "]" : " > search only]"));
+                findLabels_.push_back(f.label + "   [" + CategoryName(f.cat) + (f.id == "tp.waypoint" || f.id == "time.scale" || f.id == "mny.gravity" || f.id == "tp.marker" ? "]" : f.cat == Category::Teleport ? " > Teleports]" : " > search only]"));
                 findIds_.push_back(f.id);
             }
         RebuildRoot(menu);
@@ -4219,9 +4297,9 @@ public:
         Page* sub = pages[c];
         if (static_cast<Category>(c) == Category::Misc) AdPage(menu, *sub);
         if (static_cast<Category>(c) == Category::Teleport)
-            if (Feature* top = Find("tp.waypoint")) FeatureRow(*sub, *top);
+            for (const char* id : {"tp.waypoint", "tp.marker"}) if (Feature* top = Find(id)) FeatureRow(*sub, *top);
         if (static_cast<Category>(c) == Category::World)
-            if (Feature* top = Find("time.scale")) FeatureRow(*sub, *top);
+            for (const char* id : {"time.scale", "mny.gravity"}) if (Feature* top = Find(id)) FeatureRow(*sub, *top);
         if (static_cast<Category>(c) == Category::Vehicle)
             if (Feature* top = Find("mech.open")) {
                 FeatureRow(*sub, *top);
@@ -4283,6 +4361,7 @@ public:
             if (f.id == "spawn.vsearch") { p.Submenu("Search vehicles", vsPage).Hint("The whole list with a search bar on top"); continue; }
             if (f.id == "weapon.equipsearch") lp_[LP_GUN].page = &p;
             if (lp_[LP_GUN].page == &p) { if (f.id != "weapon.equipsearch") gunRows_.push_back(&f); continue; }
+            if (f.id == "tp.search") { lp_[LP_TELE].page = &p, p.live = true; continue; }
             if (f.id == "item.search") lp_[LP_ITEM].page = &p;
             if (lp_[LP_ITEM].page == &p) { if (f.id != "item.search") itemRows_.push_back(&f); continue; }
             FeatureRow(p, f);
@@ -4302,7 +4381,8 @@ public:
             VsEnsure();
             Page& st = menu.AddPage("Standouts");
             vsAll_ = &menu.AddPage("All vehicles");
-            for (int c = 0; c < kVehCatN; ++c) vsCatPage_[c] = &menu.AddPage(kVehCats[c]);
+            for (int c = 0; c < kVehCatN; ++c) vsCatPage_[c] = &menu.AddPage(kVehCats[c]), vsCatPage_[c]->shelf = true;
+            vsAll_->shelf = st.shelf = true;
             vsPage_ = &vs, vsStand_ = &st, lp_[LP_STAND].page = &st;
             VsFill();
             LpFill(LP_STAND);
@@ -4344,6 +4424,7 @@ public:
                 const std::vector<std::uint32_t>& comps = wepSlotComps_[s];
                 const std::uint32_t id = s < wepSlotIds_.size() ? wepSlotIds_[s] : 0u;
                 Page& sp = menu.AddPage(slot + "  (" + std::to_string(comps.size()) + ")");
+                sp.shelf = true;
                 sp.Hint("Pick a part to put on the gun in your hands. It replaces the current one in this slot.");
                 sp.Button("Original part", [this, s, id] { GfApply(s, id, 0u); })
                     .Hint("Puts back the part the gun had before you changed it here. Pressing the part that is on takes it off.");
@@ -4379,6 +4460,7 @@ public:
         GunCats(menu);
         ItemPages(menu);
         LpFill(LP_GUN);
+        LpFill(LP_TELE);
         LpFill(LP_FAV);
         HkPages(menu, set);
         set.Toggle("Save everything automatically", &svAutoSave_, [this] { SvAutoSwitch(); }).Hint("Every switch and slider you change is saved by itself and comes back about 15 seconds after you start the game");
@@ -4393,6 +4475,7 @@ public:
             .Button("Log feature availability", [this] { LogAvailability(); })
             .Hint("Writes every feature's state to shvi.log");
         if (Feature* pics = Find("menu.pics")) { FeatureRow(set, *pics); set.Hint("The home page and every main tab, one after the other. Saved in shvi\\vyne\\pictures, the whole screen and just the menu. Back stops it"); }
+        ScPlace(menu);
     }
 
     static std::string WeatherName(std::uint32_t h) {
@@ -4661,7 +4744,6 @@ private:
     }
 
     std::vector<Ref> leoGuards_, leoFrozen_;
-    std::vector<std::pair<Ref, Ref>> convoy_;
     std::vector<Ref> leo8God_;
     std::uint64_t leo8LastShot_ = 0, leo8GuardAt_ = 0, leo8GodAt_ = 0, leo8DefendAt_ = 0;
     std::vector<ModelKey> leo8TrailerKeys_;
@@ -6421,6 +6503,9 @@ private:
 #include "trainer_driving.inc"
 #include "trainer_god.inc"
 #include "trainer_punch.inc"
+#include "trainer_throwfix.inc"
+#include "trainer_undo263.inc"
+#include "trainer_script.inc"
 #include "trainer_freecam.inc"
 #include "trainer_sky.inc"
 #include "trainer_firegun.inc"
@@ -6718,7 +6803,10 @@ private:
             p.name.assign(reinterpret_cast<const char*>(r + 32), strnlen(reinterpret_cast<const char*>(r + 32), 29));
             p.cat = 0;
             for (std::uint32_t c = 0; c < cats; ++c) if (i >= u32(catAt + c * 32) && i < u32(catAt + c * 32) + u32(catAt + c * 32 + 4)) p.cat = static_cast<std::uint8_t>(c);
-            leo30Places_.push_back(std::move(p));
+            bool twice = false;
+            for (const Leo30Place& o : leo30Places_)
+                if (o.key == p.key && o.x == p.x && o.y == p.y && o.z == p.z && o.h == p.h && o.depAt == p.depAt && o.depN == p.depN && o.flags == p.flags && o.kind == p.kind && o.limit == p.limit && o.name == p.name) { twice = true; break; }
+            if (!twice) leo30Places_.push_back(std::move(p));
         }
         char b[160];
         std::snprintf(b, sizeof(b), "trainer: ipl: Leonida catalogue: %u places, %u categories, %u keys", rows, cats, deps);
@@ -7517,14 +7605,14 @@ private:
         return out;
     }
     bool StandoutDress(const Ref& car, const StandoutRow& r) {
-        for (int i = 0; i < 5; ++i) shvi::wait(0);
+        for (int i = 0; i < 5; ++i) WaitDrawn();
         if (!Valid(car) || !A::DOES_ENTITY_EXIST(car) || ModelOf(car) != static_cast<ModelKey>(r.model)) return false;
         const auto before = CarParts(car);
         std::size_t diff = 0;
         std::vector<std::pair<unsigned, unsigned>> after;
         for (int go = 0; go < 2 && !diff; ++go) {
             RawNative("_0x6641A3E95C5A9BCF", {car.lo, car.hi, r.preset});
-            for (int i = 0; i < 12; ++i) shvi::wait(0);
+            for (int i = 0; i < 12; ++i) WaitDrawn();
             if (!Valid(car) || !A::DOES_ENTITY_EXIST(car)) return false;
             after = CarParts(car);
             for (const auto& p : after) if (std::find(before.begin(), before.end(), p) == before.end()) ++diff;
@@ -7540,6 +7628,7 @@ private:
     void SpawnPicked(Ctx& c, ModelKey key) {
         const StandoutRow* so = StandoutOf(key);
         const ModelKey m = BaseModel(key);
+        if (CarComing(m, [this, key] { SpawnPicked(ctx_, key); })) return;
         static std::uint64_t last = 0;
         if (GetTickCount64() - last < 500) return;
         last = GetTickCount64();
@@ -7559,7 +7648,7 @@ private:
     }
     Ref NewSpawned(Ctx& c, ModelKey m) {
         for (int i = 0; i < 200; ++i) {
-            shvi::wait(0);
+            WaitDrawn();
             for (const Ref& v : Nearby(c, SHVI_ENTITY_VEHICLE, 60.0f, true)) {
                 if (!Valid(v) || ModelOf(v) != m || !A::DOES_ENTITY_EXIST(v)) continue;
                 if (std::none_of(preSpawnVeh_.begin(), preSpawnVeh_.end(), [&](const Ref& p) { return Same(p, v); })) return v;
@@ -7734,11 +7823,12 @@ private:
         vsRefill_ = false;
         VsEnsure();
         VsFill();
+        if (QWords(vsFilter_).empty()) { ScAgain(vsPage_), ScAgain(vsAll_); for (shvi::ui::Page* p : vsCatPage_) ScAgain(p); }
         if (here && (vsTo_ >= 0 || menu.Cursor() >= static_cast<int>(menu.Current().Items().size()))) menu.SetCursor(std::max(vsTo_, 0));
         vsTo_ = -1;
     }
     bool VsTyping() const { return vsTyping_ || lpNow_ != LP_NONE; }
-    void VsType(bool on) { if (lpNow_ != LP_NONE) { if (lpNow_ == LP_GUN || lpNow_ == LP_ITEM) lp_[lpNow_].filter.clear(), lp_[lpNow_].to = 0; LpType(LP_NONE); return; } vsTyping_ = on, vsFilter_.clear(); vsRefill_ = true, vsTo_ = 0; }
+    void VsType(bool on) { if (lpNow_ != LP_NONE) { if (lpNow_ == LP_GUN || lpNow_ == LP_ITEM || lpNow_ == LP_TELE) lp_[lpNow_].filter.clear(), lp_[lpNow_].to = 0; LpType(LP_NONE); return; } vsTyping_ = on, vsFilter_.clear(); vsRefill_ = true, vsTo_ = 0; }
     void VsChar(char c) { if (lpNow_ != LP_NONE) { LpEdit(c); return; } if (vsFilter_.size() < 40) vsFilter_ += c; vsRefill_ = true, vsTo_ = QWords(vsFilter_).empty() ? 0 : 1; }
     void VsBack() { if (lpNow_ != LP_NONE) { LpEdit(0); return; } if (!vsFilter_.empty()) vsFilter_.pop_back(); vsRefill_ = true, vsTo_ = QWords(vsFilter_).empty() ? 0 : 1; }
     std::size_t VsCount() { VsEnsure(); return models2_.size(); }
@@ -7784,6 +7874,42 @@ private:
         return c;
     }
   private:
+    static void WaitDrawn() { if (keepDrawn_) keepDrawn_(); shvi::wait(0); }
+    struct CarWait { ModelKey model = 0; std::uint64_t from = 0, ask = 0; bool told = false; std::function<void()> go; };
+    CarWait carWait_;
+    bool CarComing(ModelKey model, std::function<void()> go) {
+        if (!model || !ModelQuery("IS_MODEL_VALID", model) || !ModelQuery("IS_MODEL_A_VEHICLE", model)) return false;
+        if (ModelQuery("HAS_MODEL_LOADED", model)) { if (carWait_.model == model) carWait_ = CarWait{}; return false; }
+        const std::uint64_t now = GetTickCount64();
+        if (carWait_.model != model) {
+            carWait_ = CarWait{}; carWait_.model = model; carWait_.from = now; carWait_.ask = now + 1000;
+            shvi::invoke<void>(shvi::sdk::EngineHash("REQUEST_MODEL"), model, false);
+        }
+        carWait_.go = std::move(go);
+        return true;
+    }
+    void CarWaitTick() {
+        if (!carWait_.model) return;
+        const std::uint64_t now = GetTickCount64();
+        const ModelKey model = carWait_.model;
+        char b[140];
+        if (ModelQuery("HAS_MODEL_LOADED", model)) {
+            const auto go = std::move(carWait_.go);
+            std::snprintf(b, sizeof(b), "trainer: car: 0x%llX loaded after %llu ms", static_cast<unsigned long long>(model), static_cast<unsigned long long>(now - carWait_.from)); Log(b);
+            carWait_ = CarWait{};
+            if (go) go();
+            return;
+        }
+        if (now > carWait_.from + 60000) {
+            std::snprintf(b, sizeof(b), "trainer: car: 0x%llX did not load in 60 s", static_cast<unsigned long long>(model)); Log(b);
+            shvi::invoke<void>(shvi::sdk::EngineHash("SET_MODEL_AS_NO_LONGER_NEEDED"), model);
+            carWait_ = CarWait{};
+            cheatNote_ = "THIS CAR DID NOT LOAD, TRY AGAIN";
+            return;
+        }
+        if (now >= carWait_.ask) carWait_.ask = now + 1000, shvi::invoke<void>(shvi::sdk::EngineHash("REQUEST_MODEL"), model, false);
+        if (!carWait_.told && now > carWait_.from + 3000) carWait_.told = true, cheatNote_ = "THIS CAR IS STILL LOADING, IT COMES BY ITSELF";
+    }
     static bool CheatSpawnVehicle(ModelKey model, bool keepPrevious) {
 #ifdef _WIN32
         if (keepPrevious) {
@@ -7826,14 +7952,10 @@ private:
         if (!SpawnRoom(SHVI_ENTITY_VEHICLE)) return false;
         if (!ModelQuery("HAS_MODEL_LOADED", model)) {
             shvi::invoke<void>(shvi::sdk::EngineHash("REQUEST_MODEL"), model, false);
-            for (int i = 0; i < 400 && !ModelQuery("HAS_MODEL_LOADED", model); ++i) shvi::wait(0);
-            if (!ModelQuery("HAS_MODEL_LOADED", model)) {
-                bad.push_back(model);
-                std::snprintf(m, sizeof(m), "trainer: cheat spawn: 0x%llX did not load (its files are not in this game?), not spawned", static_cast<unsigned long long>(model));
+            std::snprintf(m, sizeof(m), "trainer: cheat spawn: 0x%llX is not loaded yet", static_cast<unsigned long long>(model));
                 Log(m);
-                cheatNote_ = "THIS CAR WON'T LOAD IN THIS GAME, NOT SPAWNED";
+            cheatNote_ = "THIS CAR IS STILL LOADING, TRY AGAIN IN A MOMENT";
                 return false;
-            }
         }
         std::snprintf(m, sizeof(m), "trainer: cheat spawn: model 0x%llX", static_cast<unsigned long long>(model));
         Log(m);
@@ -7858,7 +7980,7 @@ private:
     }
     void SpawnInsideAfter(Ctx& c, ModelKey m) {
         for (int i = 0; i < 200; ++i) {
-            shvi::wait(0);
+            WaitDrawn();
             Ref target{};
             for (const Ref& v : Nearby(c, SHVI_ENTITY_VEHICLE, 60.0f, true)) {
                 if (!Valid(v) || ModelOf(v) != m) continue;
@@ -8705,6 +8827,7 @@ private:
             carShotAt_ = t;
             const ModelKey m = SelectedModel();
             if (!m) flash_ = "PICK A CAR IN THE VEHICLE SPAWNER FIRST", flashUntil_ = t + 2500;
+            else if (CarComing(m, [] {})) {}
             else {
                 carAmmoDir_ = AimDir();
                 carAmmoBefore_ = Nearby(ctx_, SHVI_ENTITY_VEHICLE, 60.0f, true);
@@ -10149,7 +10272,7 @@ public:
         if (static_cast<int>(cap) - used > keep) return true;
         if (kind == SHVI_ENTITY_VEHICLE) {
             int now = used, i = 0;
-            for (; i < 1200 && now >= 0 && static_cast<int>(cap) - now <= keep; ++i) { shvi::wait(0); now = PoolUsed(mny_rva::vehicle_pool, &cap); }
+            for (; i < 1200 && now >= 0 && static_cast<int>(cap) - now <= keep; ++i) { WaitDrawn(); now = PoolUsed(mny_rva::vehicle_pool, &cap); }
             Log("trainer: spawn: " + std::to_string(used) + " vehicle places taken, waited " + std::to_string(i) + " frames, now " + std::to_string(now));
             if (now < 0 || static_cast<int>(cap) - now > 0) return true;
         }
@@ -10259,7 +10382,7 @@ public:
             break;
         }
     }
-    Vec3 avPrev_{};
+    Vec3 avPrev_{}, avDir_{};
     float avVx_ = 0, avVy_ = 0, avVz_ = 0, avPrevFs_ = 0;
     double avPrevT_ = 0;
     Ref avVeh_{};
@@ -10279,12 +10402,20 @@ public:
         const double dt = t - avPrevT_;
         const Vec3 prev = avPrev_;
         avVeh_ = v, avPrev_ = p, avPrevT_ = t;
-        if (fresh || dt < 0.002 || dt > 0.1) { avVx_ = avVy_ = avVz_ = 0, avPrevFs_ = 0; return; }
-        const float ix = static_cast<float>((p.x - prev.x) / dt), iy = static_cast<float>((p.y - prev.y) / dt), iz = static_cast<float>((p.z - prev.z) / dt);
-        if (std::fabs(ix) > 200 || std::fabs(iy) > 200 || std::fabs(iz) > 200) { avVx_ = avVy_ = avVz_ = 0; return; }
-        const float ox = avVx_, oy = avVy_, oz = avVz_;
-        avVx_ += (ix - avVx_) * 0.6f, avVy_ += (iy - avVy_) * 0.6f, avVz_ += (iz - avVz_) * 0.6f;
-        const float px = avVx_ + (avVx_ - ox), py = avVy_ + (avVy_ - oy), pz = avVz_ + (avVz_ - oz);
+        if (fresh || dt > 0.1) { avPrevFs_ = 0; return; }
+        static const bool own = exists_("VI_GET_ENTITY_BONE_POSITION_PACKED"), check = exists_("GET_ENTITY_SPEED");
+        Vec3 now = own ? A::VI_GET_ENTITY_BONE_POSITION_PACKED(v, 0) : V(0, 0, 0);
+        const float len = std::sqrt(now.x * now.x + now.y * now.y + now.z * now.z), says = check ? A::GET_ENTITY_SPEED(v) : len;
+        if (!own || !std::isfinite(len) || len > 400.0f || std::fabs(len - says) > 2.0f + says * 0.15f) {
+            const float mx = p.x - prev.x, my = p.y - prev.y, mz = p.z - prev.z, ml = std::sqrt(mx * mx + my * my + mz * mz);
+            if (ml > 0.02f && ml < 20.0f) avDir_ = V(mx / ml, my / ml, mz / ml);
+            else if (says < 1.0f) avDir_ = A::GET_ENTITY_FORWARD_VECTOR(v);
+            now = Mul(avDir_, says);
+            static int said = 0;
+            if (said < 3) { ++said; char b[140]; std::snprintf(b, sizeof(b), "trainer: car push: the game's velocity is %.1f but its speed %.1f, using the speed", len, says); Log(b); }
+        }
+        avVx_ = now.x, avVy_ = now.y, avVz_ = now.z;
+        const float px = avVx_, py = avVy_, pz = avVz_;
         const Vec3 fw = A::GET_ENTITY_FORWARD_VECTOR(v);
         const float fs = avVx_ * fw.x + avVy_ * fw.y + avVz_ * fw.z;
         const float dfs = fs - avPrevFs_;
@@ -10738,7 +10869,7 @@ private:
             return along > 0.0f && along * along > 0.9f * d2;
         };
         static unsigned long long logAt = 0;
-        if (GetTickCount64() >= logAt) {
+        if (!aimQuiet_ && GetTickCount64() >= logAt) {
             logAt = GetTickCount64() + 3000;
             char b[220];
             std::snprintf(b, sizeof(b), "trainer: aim probe h %d status %d hit %d | %.1f %.1f %.1f %.1f %.1f %.1f | from %.1f %.1f %.1f", h, st, hit[0],
@@ -10750,7 +10881,7 @@ private:
         if (plausible(padded)) { *out = padded; return true; }
         return false;
     }
-    bool slowAimOn_ = false;
+    bool slowAimOn_ = false, aimQuiet_ = false;
     unsigned char* passArmed_ = nullptr;
     int passStage_ = 0;
     unsigned long long passAt_ = 0;
@@ -11588,14 +11719,6 @@ private:
                 Log("trainer: ===== ALL WEAPONS CATALOG END =====");
                 WswSay("LOGGED EVERY WEAPON (" + std::to_string(nb) + " base + " + std::to_string(nr) + " unique) -> shvi.log", 5000);
             });
-            Action(C::Weapons, "shop.recweapon", "Scan gun-store MODIFY screen (press, THEN open a real gun MODIFY menu once)", {}, [this](Ctx&, Feature&) {
-                if (Feature* r = Find("shop.rec")) r->on = true;
-                wardhook::recordAll.store(true);
-                Log("trainer: weapon-shop scan: recording ON -> drive to a gun store, open the weapon MODIFY screen once; the "
-                    "class (cls) + open-method (fn) offsets are written to shvi\\wardcapture.txt as 'SHOPMENU' lines.");
-                flash_ = "SCAN ON: open a real gun MODIFY screen once -> shvi\\wardcapture.txt", flashUntil_ = GetTickCount64() + 10000;
-                WswSay("Weapon-shop scan ON. Open a real gun-store MODIFY screen once, then look at shvi\\wardcapture.txt", 7000);
-            });
             Action(C::Weapons, "weapon.removeall", "Remove ALL my guns (stash & loadout too)", {}, [this](Ctx& c, Feature&) {
                 if (!Valid(c.ped)) { WswSay("NO PED", 2000); return; }
                 GrStart();
@@ -11708,7 +11831,7 @@ private:
             A::SET_ENTITY_VELOCITY(c.ped, V(fw.x * 1.8f + fw.y * sway, fw.y * 1.8f - fw.x * sway, -0.1f));
         });
         Toggle(C::Player, "mny.superpunch", "Super attack (what your punch, slap or kick hits flies away)", {"GET_ENTITY_COORDS", "SET_ENTITY_VELOCITY", "IS_PED_ARMED"}, Hold::Frame,
-               [this](Ctx& c, Feature& f) { PunchTick(c, f); });
+               [](Ctx&, Feature&) {});
         Toggle(C::Player, "mny.superthrow", "Super throw (weapons, people, bottles: what you throw flies far)", {"GET_ENTITY_COORDS", "SET_ENTITY_VELOCITY"}, Hold::Frame,
                [this](Ctx& c, Feature& f) { ThrowTick(c, f); });
         Action(C::World, "mny.fireworks", "Fireworks show around you", {"GET_ENTITY_COORDS", "GET_ENTITY_FORWARD_VECTOR"}, [this](Ctx& c, Feature&) {
@@ -11728,22 +11851,6 @@ private:
             Vec3 at = V(cam.x + d.x * 14.0f, cam.y + d.y * 14.0f, cam.z + d.z * 14.0f), hit{};
             if (AimHit(cam, d, &hit)) at = hit;
             fxBooms_.push_back({GetTickCount64(), at, 3, 0.5f, 0.1f});
-        });
-        Action(C::Teleport, "mny.train", "Into the nearest train (800 m)", {"GET_ENTITY_COORDS", "SET_PED_INTO_VEHICLE", "IS_VEHICLE_SEAT_FREE"}, [this](Ctx& c, Feature&) {
-            const Vec3 me = A::GET_ENTITY_COORDS(c.ped, true);
-            Ref best{};
-            float bestD = 1e9f;
-            for (const Ref& v : Nearby(c, SHVI_ENTITY_VEHICLE, 800.0f, true)) {
-                const int t = mny::VehicleType(mny::Ptr(v));
-                if (t != 13 && t != 14) continue;
-                const Vec3 p = A::GET_ENTITY_COORDS(v, true);
-                const float d = (p.x - me.x) * (p.x - me.x) + (p.y - me.y) * (p.y - me.y);
-                if (d < bestD) bestD = d, best = v;
-            }
-            if (!best.lo && !best.hi) { flash_ = "NO TRAIN NEAR (800 m)", flashUntil_ = GetTickCount64() + 2500; return; }
-            for (int seat = -1; seat < 8; ++seat)
-                if (A::IS_VEHICLE_SEAT_FREE(best, seat)) { A::SET_PED_INTO_VEHICLE(c.ped, best, seat); return; }
-            flash_ = "THE TRAIN IS FULL", flashUntil_ = GetTickCount64() + 2500;
         });
         Toggle(C::Player, "mny.morphnpc", "Body sculptor works on the nearest person instead of you", {"GET_ENTITY_COORDS"}, Hold::None, [](Ctx&, Feature&) {});
         Toggle(C::Player, "mny.morphhold", "Keep my body shape (put it back after clothes or model changes)", {}, Hold::Interval, [this](Ctx& c, Feature& f) {
@@ -11903,33 +12010,6 @@ private:
                 ApplyHandling(c, v, d);
                 say("DRIFT HANDLING APPLIED");
             });
-            Action(C::Vehicle, "veh.convoy", "Vehicle convoy (nearby cars line up and follow you, up to 8)",
-                   {"TASK_VEHICLE_FOLLOW", "GET_PED_IN_VEHICLE_SEAT"}, [this, say](Ctx& c, Feature&) {
-                if (!c.inVehicle) { say("GET IN A CAR - the convoy follows the car you drive"); return; }
-                if (!exists_("TASK_VEHICLE_FOLLOW")) { say("THIS BUILD HAS NO VEHICLE-FOLLOW NATIVE"); return; }
-                convoy_.clear();
-                int n = 0;
-                for (const Ref& v : LeoNear(c, SHVI_ENTITY_VEHICLE, 30)) {
-                    if (n >= 8) break;
-                    if (Same(v, c.veh) || !A::DOES_ENTITY_EXIST(v) || A::IS_ENTITY_DEAD(v)) continue;
-                    const Ref drv = A::GET_PED_IN_VEHICLE_SEAT(v, -1);
-                    if (!Valid(drv) || !A::DOES_ENTITY_EXIST(drv) || A::IS_PED_A_PLAYER(drv) || A::IS_ENTITY_DEAD(drv)) continue;
-                    A::CLEAR_PED_TASKS(drv, false, false);
-                    if (exists_("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS")) A::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(drv, true);
-                    if (exists_("SET_PED_FLEE_ATTRIBUTES")) A::SET_PED_FLEE_ATTRIBUTES(drv, 0, false);
-                    if (exists_("SET_PED_KEEP_TASK")) A::SET_PED_KEEP_TASK(drv, true);
-                    A::TASK_VEHICLE_FOLLOW(drv, v, c.veh, 30.0f, 786603u, 6 + n * 7, true);
-                    convoy_.emplace_back(drv, v);
-                    ++n;
-                }
-                say(n ? (std::to_string(n) + " VEHICLES NOW FOLLOWING YOU") : "NO NEARBY CARS WITH A DRIVER - try a busier road");
-            });
-            Action(C::Vehicle, "veh.convoyoff", "Vehicle convoy: disband (cars go back to normal)", {"CLEAR_PED_TASKS"}, [this, say](Ctx&, Feature&) {
-                int n = 0;
-                for (auto& m : convoy_) if (Valid(m.first) && A::DOES_ENTITY_EXIST(m.first)) { A::CLEAR_PED_TASKS(m.first, false, false); ++n; }
-                convoy_.clear();
-                say(n ? "CONVOY DISBANDED" : "NO CONVOY ACTIVE");
-            });
             Action(C::Vehicle, "mny.lscscan", "Parts: read this car's parts", {}, [this, mv, say](Ctx& c, Feature&) {
                 const auto v = mv(c);
                 mnyCats_.clear();
@@ -12031,26 +12111,9 @@ private:
 #endif
 #ifdef _WIN32
         {
-            Toggle(C::Weapons, "mny.explammo", "Explosive bullets (the game's own)", {}, Hold::Frame, [](Ctx& c, Feature& f) { if (f.on) mny::PlayerResetFlags(mny::Ptr(c.ped), 1); });
-            Toggle(C::Weapons, "mny.fireammo", "Fire bullets (the game's own)", {}, Hold::Frame, [](Ctx& c, Feature& f) { if (f.on) mny::PlayerResetFlags(mny::Ptr(c.ped), 2); });
-            Toggle(C::Weapons, "mny.explmelee", "Explosive punches", {}, Hold::Frame, [](Ctx& c, Feature& f) { if (f.on) mny::PlayerResetFlags(mny::Ptr(c.ped), 4); });
-            Float(C::Weapons, "mny.dmgmult", "Your damage (1 = normal)", {}, 1.0f, 0.1f, 10.0f, 0.25f, [this](Ctx& c, Feature& f) {
-                const Feature* oh = Find("mny.onehit");
-                if (!(oh && oh->on)) mny::DamageMult(mny::Ptr(c.ped), f.f);
-            });
-            Toggle(C::Weapons, "mny.onehit", "One-hit kill", {}, Hold::Interval, [this](Ctx& c, Feature& f) {
-                const Feature* dm = Find("mny.dmgmult");
-                mny::DamageMult(mny::Ptr(c.ped), f.on ? 1000.0f : (dm ? dm->f : 1.0f));
-            });
-            Toggle(C::Weapons, "mny.nodegrade", "Weapons never get dirty or worn", {}, Hold::Interval, [](Ctx& c, Feature& f) { mny::NeverDegrade(mny::Ptr(c.ped), f.on); });
-            Action(C::Weapons, "mny.clean", "Clean my weapons", {}, [this](Ctx& c, Feature&) {
-                mny::WeaponWear(mny::Ptr(c.ped), 0, 0, 0);
-                for (const char* id : {"mny.soot", "mny.dirt", "mny.rust"}) if (Feature* x = Find(id)) x->f = 0;
-            });
-            auto wear = [this](Ctx& c, Feature&) { mny::WeaponWear(mny::Ptr(c.ped), Find("mny.soot")->f, Find("mny.dirt")->f, Find("mny.rust")->f); };
-            Float(C::Weapons, "mny.soot", "Weapon look: soot", {}, 0.0f, 0.0f, 1.0f, 0.1f, wear);
-            Float(C::Weapons, "mny.dirt", "Weapon look: dirt", {}, 0.0f, 0.0f, 1.0f, 0.1f, wear);
-            Float(C::Weapons, "mny.rust", "Weapon look: rust", {}, 0.0f, 0.0f, 1.0f, 0.1f, wear);
+            Toggle(C::Weapons, "mny.explmelee", "Explosive punches", {}, Hold::None, [](Ctx&, Feature&) {});
+            Float(C::Weapons, "mny.dmgmult", "Your damage (1 = normal)", {}, 1.0f, 0.1f, 10.0f, 0.25f, [](Ctx& c, Feature& f) { mny::DamageMult(mny::Ptr(c.ped), f.f); });
+            Toggle(C::Weapons, "mny.onehit", "One-hit kill", {}, Hold::None, [](Ctx&, Feature&) {});
             auto inCone = [this](Ctx& c, float maxD, float minDot, Vec3* headOut) -> Ref {
                 const Vec3 cam = A::GET_GAMEPLAY_CAM_COORD();
                 const Vec3 d = AimDir();
@@ -12094,17 +12157,6 @@ private:
                 Vec3 head{};
                 const Ref t = inCone(c, 85.0f, 0.99926f, &head);
                 if ((t.lo || t.hi) && mny::TapLeftMouse()) cd = 8;
-            });
-            Toggle(C::Weapons, "mny.tranq", "Tranquilizer rounds (shooting someone makes them give up)", {"GET_GAMEPLAY_CAM_COORD", "TASK_HANDS_UP"}, Hold::Frame,
-                   [this, inCone](Ctx& c, Feature& f) {
-                static int tick = 0;
-                if (!f.on || c.inVehicle || (++tick % 6) != 0 || !mny::FireHeld(mny::ReadPad())) return;
-                Vec3 head{};
-                const Ref t = inCone(c, 85.0f, 0.9990f, &head);
-                if (!t.lo && !t.hi) return;
-                const Vec3 d = AimDir();
-                A::TASK_HANDS_UP(t, 20000, c.ped, -1, 0);
-                A::SET_ENTITY_VELOCITY(t, V(d.x * 4.0f, d.y * 4.0f, -3.0f));
             });
             Toggle(C::Vehicle, "mny.carjump", "Car jump (tap the handbrake)", {"SET_ENTITY_VELOCITY"}, Hold::None, [](Ctx&, Feature&) {});
             Float(C::Vehicle, "veh.jumppower", "Car jump height", {}, 8.0f, 3.0f, 25.0f, 1.0f, [](Ctx&, Feature&) {});
@@ -13252,7 +13304,7 @@ private:
             A::SET_VEHICLE_ENGINE_HEALTH(c.veh, 0.25f);
             A::SET_VEHICLE_PETROL_TANK_HEALTH(c.veh, 0.3f);
         });
-        Action(C::Vehicle, "veh.delete", "Delete", {"DELETE_VEHICLE"}, [this](Ctx& c, Feature&) { if (c.inVehicle) DelCar(c.veh); });
+        Action(C::Vehicle, "veh.delete", "Delete", {"DELETE_VEHICLE"}, [this](Ctx& c, Feature&) { if (c.inVehicle) DelCar(c.veh); else flash_ = "YOU ARE NOT IN A VEHICLE", flashUntil_ = GetTickCount64() + 2500; });
 
         Toggle(C::Vehicle, "veh.spawninside", "Spawn inside the vehicle", {"SET_PED_INTO_VEHICLE"}, Hold::None, [](Ctx&, Feature&) {}).on = true;
         Toggle(C::Vehicle, "veh.spawnclean", "Spawn without a tracker", {"DOES_ENTITY_EXIST"}, Hold::None, [](Ctx&, Feature&) {}).on = true;
@@ -13605,11 +13657,15 @@ private:
         });
         Int(C::Misc, "leo9.esprange", "ESP: range (m)", {}, 60, 10, 300, 10, [](Ctx&, Feature&) {});
         Int(C::Misc, "leo9.espmax", "ESP: most name cards", {}, 40, 1, 120, 1, [](Ctx&, Feature&) {});
-        Toggle(C::Misc, "radar.outline", "ESP: highlight bodies", {"GET_SCREEN_COORD_FROM_WORLD_COORD", "GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS"}, Hold::None, [](Ctx&, Feature&) {});
-        ChoiceList(C::Misc, "radar.pulse", "ESP: highlight shows", {}, {"All the time (through walls too)", "Only when you can see them", "Only behind walls"}, [](Ctx&, Feature&) {});
-        ChoiceList(C::Misc, "esp.hlcolour", "ESP: highlight colour", {}, {"Cyan", "White", "Green", "Red", "Purple", "Gold"}, [](Ctx&, Feature&) {});
-        ChoiceList(C::Misc, "esp.hlstyle", "ESP: highlight strength", {}, {"Normal", "Light", "Strong"}, [](Ctx&, Feature&) {});
-        ChoiceList(C::Misc, "radar.outlinewho", "ESP: highlight who", {}, {"Everyone", "Police, hostile and players"}, [](Ctx&, Feature&) {});
+        Toggle(C::Misc, "radar.outline", "Focus vision: people glow through walls", {"GET_SCREEN_COORD_FROM_WORLD_COORD", "GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS"}, Hold::None, [](Ctx&, Feature&) {});
+        ChoiceList(C::Misc, "radar.pulse", "Focus vision: when", {}, {"All the time (through walls too)", "Only when you can see them", "Only behind walls"}, [](Ctx&, Feature&) {});
+        ChoiceList(C::Misc, "esp.hlcolour", "Focus vision: colour of people", {}, GlowNames(), [](Ctx&, Feature&) {});
+        ChoiceList(C::Misc, "esp.colpolice", "Focus vision: police", {}, GlowNames("The same"), [](Ctx&, Feature&) {});
+        ChoiceList(C::Misc, "esp.colenemy", "Focus vision: people who attack you", {}, GlowNames("The same"), [](Ctx&, Feature&) {});
+        ChoiceList(C::Misc, "esp.colplayer", "Focus vision: players", {}, GlowNames("The same"), [](Ctx&, Feature&) {});
+        ChoiceList(C::Misc, "esp.fill", "Focus vision: inside of the body", {}, {"A little", "Nothing, only the outline", "Strong"}, [](Ctx&, Feature&) {});
+        ChoiceList(C::Misc, "esp.hlstyle", "Focus vision: glow", {}, {"Normal", "Light", "Strong"}, [](Ctx&, Feature&) {});
+        ChoiceList(C::Misc, "radar.outlinewho", "Focus vision: who", {}, {"Everyone", "Police, hostile and players"}, [](Ctx&, Feature&) {});
         Toggle(C::Misc, "leo9.esphp", "ESP: health bar", {"GET_ENTITY_MAX_HEALTH"}, Hold::None, [](Ctx&, Feature&) {}).on = true;
         Toggle(C::Misc, "leo9.espweapon", "ESP: weapon in their hands", {"GET_CURRENT_PED_WEAPON"}, Hold::None, [](Ctx&, Feature&) {});
         Toggle(C::Misc, "leo9.esprel", "ESP: relation to you", {"GET_RELATIONSHIP_BETWEEN_PEDS"}, Hold::None, [](Ctx&, Feature&) {}).guess = true;
@@ -13732,6 +13788,7 @@ private:
             if (Leo30Load()) for (const auto& p : leo30Places_) if (p.cat == 0) hid.push_back(p.name + ((p.kind & 2) ? "  (needs interior pick)" : "")), ++leo31Count;
             if (hid.empty()) for (const auto& h : kLeoHidden) hid.emplace_back(std::string(h.title) + (h.known ? "" : "  (location unknown)"));
             const bool leo31 = leo31Count > 0;
+            if (!leo31) {
             ChoiceList(C::Teleport, "leo13.hid", "Hidden place", {}, hid, [](Ctx&, Feature&) {});
             Action(C::Teleport, "leo13.hidgo", "Load it and go there", {"SET_ENTITY_COORDS"}, [this, leo31](Ctx& c, Feature&) {
                 const Feature* f = Find("leo13.hid");
@@ -13758,6 +13815,7 @@ private:
                 (void)h;
                 flash_ = "NOT NEEDED: THE GAME UNLOADS IT WHEN YOU LEAVE", flashUntil_ = GetTickCount64() + 2500;
             }).guess = true;
+            }
             Action(C::Teleport, "leo13.scan", "List every map set in the game (on / off)", {"IS_IPL_ACTIVE_HASH"}, [this](Ctx&, Feature&) {
                 if (leo13Names_.empty()) {
 #ifdef _WIN32
@@ -14023,12 +14081,13 @@ private:
         }).guess = true;
         Action(C::Vehicle, "leo.drivewp", "Drive to the waypoint (you must be the driver)", {"IS_WAYPOINT_ACTIVE", "_GET_WAYPOINT_COORDS", "TASK_VEHICLE_DRIVE_TO_COORD"}, [this](Ctx& c, Feature& f) { (void)c; (void)f;
             if (!c.inVehicle || !A::IS_WAYPOINT_ACTIVE()) { flash_ = "GET IN A CAR AND SET A WAYPOINT FIRST", flashUntil_ = GetTickCount64() + 3000; return; }
-            A::TASK_VEHICLE_DRIVE_TO_COORD(c.ped, c.veh, A::_GET_WAYPOINT_COORDS(), 22.0f, 0, static_cast<std::uint32_t>(0), 786603, 8.0f, -1.0f);
+            AutoGo(1);
         }).guess = true;
         Action(C::Vehicle, "leo.drivewander", "Drive around on its own", {"TASK_VEHICLE_DRIVE_WANDER"}, [this](Ctx& c, Feature& f) { (void)c; (void)f;
-            if (c.inVehicle) A::TASK_VEHICLE_DRIVE_WANDER(c.ped, c.veh, 18.0f, 786603u, false);
+            AutoGo(2);
         }).guess = true;
         Action(C::Vehicle, "leo.drivestop", "Stop the autopilot", {"CLEAR_PED_TASKS"}, [this](Ctx& c, Feature& f) { (void)c; (void)f;
+            autoOn_ = 0;
             A::CLEAR_PED_TASKS(c.ped, false, false);
         }).guess = true;
         Float(C::Vehicle, "leo.dirt", "Dirt", {"SET_VEHICLE_DIRT_LEVEL"}, 0.0f, 0.0f, 15.0f, 1.0f, [](Ctx& c, Feature& f) { if (c.inVehicle) A::SET_VEHICLE_DIRT_LEVEL(c.veh, f.f); }).guess = true;
@@ -14289,10 +14348,6 @@ private:
         Action(C::Vehicle, "veh.partadd", "Put the part on", {}, [this](Ctx& c, Feature&) { PartSet(c, true); }).guess = true;
         Action(C::Vehicle, "veh.partoff", "Take the part off", {}, [this](Ctx& c, Feature&) { PartSet(c, false); }).guess = true;
         Float(C::Vehicle, "tune.top", "Top speed change (percent)", {"MODIFY_VEHICLE_TOP_SPEED"}, 0.0f, -90.0f, 300.0f, 10.0f, [](Ctx& c, Feature& f) { if (c.inVehicle) A::MODIFY_VEHICLE_TOP_SPEED(c.veh, f.f); }).guess = true;
-        Float(C::Weapons, "wep.head", "Headshot damage you take (1 = normal)", {"_SET_PED_HEADSHOT_DAMAGE_MULTIPLIER"}, 1.0f, 0.0f, 5.0f, 0.25f, [](Ctx& c, Feature& f) { A::_SET_PED_HEADSHOT_DAMAGE_MULTIPLIER(c.ped, f.f); }).guess = true;
-        Float(C::Weapons, "wep.enemy", "Enemy melee damage (1 = normal)", {"SET_AI_MELEE_WEAPON_DAMAGE_MODIFIER"}, 1.0f, 0.0f, 5.0f, 0.25f, [](Ctx&, Feature& f) { A::SET_AI_MELEE_WEAPON_DAMAGE_MODIFIER(f.f); }).guess = true;
-        Int(C::Weapons, "wep.rate", "Shooting speed (100 = normal)", {"SET_PED_SHOOT_RATE"}, 100, 10, 1000, 10, [](Ctx& c, Feature& f) { A::SET_PED_SHOOT_RATE(c.ped, f.i); }).guess = true;
-        Int(C::Weapons, "wep.acc", "Accuracy (percent)", {"SET_PED_ACCURACY"}, 50, 0, 100, 5, [](Ctx& c, Feature& f) { A::SET_PED_ACCURACY(c.ped, f.i); }).guess = true;
         {
             std::vector<std::string> pg;
             for (const char* g : kPropGroups) pg.emplace_back(g);
@@ -14547,6 +14602,7 @@ private:
                    Vec3 me = A::GET_ENTITY_COORDS(c.Target(), true);
                    StartSafeTeleport(c, "waypoint", V(w.x, w.y, w.z != 0.0f ? w.z : me.z));
                });
+        Undo263Reg();
         Action(C::Teleport, "tp.clearwaypoint", "Remove map waypoint", {"SET_WAYPOINT_OFF"}, [](Ctx&, Feature&) { A::SET_WAYPOINT_OFF(); });
         Float(C::Teleport, "tp.step", "Step (m)", {}, 5.0f, 1.0f, 500.0f, 1.0f, [](Ctx&, Feature&) {});
         Action(C::Teleport, "tp.forward", "Step forward", {"GET_ENTITY_FORWARD_VECTOR", "GET_ENTITY_COORDS", "SET_ENTITY_COORDS"},
@@ -14559,19 +14615,6 @@ private:
         });
         Action(C::Teleport, "tp.down", "Step down", {"GET_ENTITY_COORDS", "SET_ENTITY_COORDS"}, [this](Ctx& c, Feature&) {
             MoveTo(c, Add(A::GET_ENTITY_COORDS(c.Target(), true), V(0, 0, -Find("tp.step")->f)));
-        });
-        Int(C::Teleport, "tp.slot", "Slot", {}, 1, 1, kSlots, 1, [](Ctx&, Feature&) {});
-        Action(C::Teleport, "tp.save", "Save position to slot", {"GET_ENTITY_COORDS", "GET_ENTITY_HEADING"}, [this](Ctx& c, Feature&) {
-            Slot& s = slots_[Find("tp.slot")->i - 1];
-            s.pos = A::GET_ENTITY_COORDS(c.Target(), true);
-            s.heading = A::GET_ENTITY_HEADING(c.Target());
-            s.used = true;
-        });
-        Action(C::Teleport, "tp.load", "Go to slot", {"SET_ENTITY_COORDS", "SET_ENTITY_HEADING"}, [this](Ctx& c, Feature&) {
-            const Slot& s = slots_[Find("tp.slot")->i - 1];
-            if (!s.used) { Log("trainer: slot is empty"); return; }
-            LoadedMoveTo(c, "slot", s.pos);
-            A::SET_ENTITY_HEADING(c.Target(), s.heading);
         });
         Float(C::Teleport, "tp.x", "X", {}, 0.0f, -20000.0f, 20000.0f, 10.0f, [](Ctx&, Feature&) {});
         Float(C::Teleport, "tp.y", "Y", {}, 0.0f, -20000.0f, 20000.0f, 10.0f, [](Ctx&, Feature&) {});
@@ -14733,6 +14776,8 @@ private:
         });
         Int(C::Weather, "mny.winddir", "Wind direction (degrees it blows from)", {}, 0, 0, 345, 15, [](Ctx&, Feature& f) { mny::WindDirection(static_cast<float>(f.i), true); });
         Action(C::Weather, "mny.windgame", "Wind direction back to the game's", {}, [](Ctx&, Feature&) { mny::WindDirection(0, false); });
+        W8SkyRows();
+        W8Rows();
 
         Float(C::World, "world.traffic", "Traffic density", {}, 1.0f, 0.0f, 3.0f, 0.1f, [](Ctx&, Feature&) {});
         Toggle(C::World, "world.holdtraffic", "Apply traffic density",
@@ -17290,7 +17335,8 @@ static const char* DismemberSet(bool on) {
         GuardSay("CALLING A GUARD...");
     }
     void GuardArm(const Ref& p) {
-        const std::uint32_t h = HashAt(kWeaponCollections, Find("guard.weapon")->i);
+        const Feature* pick = Find("guard.weapon");
+        const std::uint32_t h = HashAt(kWeaponCollections, pick ? pick->i : 0);
         if (h) A::_GIVE_WEAPON_COLLECTION_TO_PED(p, h, 0x066532DDu);
     }
     void GuardApply(const Ref& p) {
@@ -18801,6 +18847,7 @@ static const char* DismemberSet(bool on) {
         WswSay(WearName(wearIdx_) + ": ON. MOVE IT IN PLAYER > BAGS IF IT SITS WRONG", 4000);
     }
 #include "trainer_animalguns.inc"
+#include "trainer_wave08.inc"
 #include "trainer_carguns.inc"
     void RemoveWardrobeCopy() {
         if (Valid(wardCopy_) && A::DOES_ENTITY_EXIST(wardCopy_)) {
@@ -19665,6 +19712,7 @@ public:
             if (shown == 0) menu.Root().Button("No mods match that", [] {}).Dim();
         } else {
             for (const RootEntry& e : rootEntries_) menu.Root().Submenu(e.title, *e.page).Hint(e.hint);
+            ScAgain(&menu.Root());
         }
         menu.SetCursor((rootSearchActive_ && !rootFilter_.empty()) ? (focusResults ? 1 : 0) : 0);
     }
@@ -19706,7 +19754,6 @@ private:
         {"invisible", "", "!player.invisible", "invisible [on/off]   [nobody sees you]", 1, "invis hide"},
         {"noclip", "", "!tp.noclip", "fly [on/off]   [fly mode: through everything, hold run = faster]", 1, "clip fly flymode"},
         {"flyspeed", "", "!tp.flyspeed", "flyspeed <1-300>   [how fast fly mode goes]", 2, ""},
-        {"superman", "", "!leo.superman", "superman [on/off]   [fly like Superman]", 1, ""},
         {"freecam", "", "!leo.studio", "freecam   [the game's Photo Studio, once more = close. T = freeze or run, H = its menu, N = menu or camera and lights]", 0, "camera photo studio"},
         {"freecam2", "", "!leo.freecam", "freecam2 [on/off]   [free camera, the game keeps running: W A S D, Space, Ctrl, Shift = fast, Alt = slow, Q E = tilt, H = HUD, T = freeze time, wheel or D-pad = speed. Controller: sticks, RB LB = up down, RT LT = fast slow, D-pad left right = tilt, X = freeze, Y = HUD, B = leave]", 1, "flycam camera drone"},
         {"freezestudio", "", "!leo.freezestudio", "freezestudio [on/off]   [off = the world keeps running in the Photo Studio]", 1, "studiofreeze"},
@@ -20378,8 +20425,7 @@ public:
     std::vector<int> RowPath(const Feature& f) const {
         using shvi::ui::Item;
         using shvi::ui::Page;
-        // These three stand for a page with a search on top, not for a row.
-        const Page* const list = f.id == "spawn.vsearch" ? vsPage_ : f.id == "weapon.equipsearch" ? lp_[LP_GUN].page : f.id == "item.search" ? lp_[LP_ITEM].page : nullptr;
+        const Page* const list = f.id == "spawn.vsearch" ? vsPage_ : f.id == "weapon.equipsearch" ? lp_[LP_GUN].page : f.id == "tp.search" ? lp_[LP_TELE].page : f.id == "item.search" ? lp_[LP_ITEM].page : nullptr;
         for (const bool own : {true, false}) {
             std::deque<std::pair<const Page*, std::vector<int>>> todo;
             for (std::size_t r = 0; r < rootEntries_.size(); ++r)
@@ -20652,7 +20698,7 @@ public:
                 flash_ = f->label, flashUntil_ = GetTickCount64() + 2000;
             } else if (SearchOnly(f->id) && f->kind == Kind::Choice) {
                 SearchStart(f->id.c_str());
-            } else if (SearchOnly(f->id)) {
+            } else if (SearchOnly(f->id) && f->id != "mny.gravity") {
                 flash_ = "TYPE IT WITH A NUMBER IN F5: " + f->label, flashUntil_ = GetTickCount64() + 3000;
             } else {
                 jumpTo_ = f->id;
@@ -20887,6 +20933,7 @@ public:
             if (!DressPlayer({{garments_[static_cast<std::size_t>(k)].hash, 0x44E21C90u}}, -1, false)) { browseShown_ = row; return false; }
             browseDressed_ = true;
         } else {
+            if (browse_ == 1 && CarComing(BaseModel(models_[static_cast<std::size_t>(k)]), [this, row] { if (browse_ == 1 && browseShown_ == row) browseShown_ = -1; })) { BrowseDropEnt(); browseShown_ = row; return false; }
             BrowseDropEnt();
             const ModelKey pick = (browse_ == 1 ? models_ : pedModels_)[static_cast<std::size_t>(k)];
             browseStandout_ = browse_ == 1 ? StandoutOf(pick) : nullptr;

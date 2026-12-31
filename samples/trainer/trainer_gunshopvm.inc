@@ -76,12 +76,13 @@ const char* GsOpen(unsigned char* base, unsigned long long thr, unsigned long lo
     a[0] = screen(), a[8] = GsField(a[0], 0x128, tSpot), a[9] = pair();
     std::memcpy(&a[1], block, sizeof(block));
     if (!a[0] || !a[8] || !a[9]) return "its parts are gone";
+    WardGates(a[0], prog);
     std::uint64_t ret = 0;
     unsigned why = 0;
     if (!GsCall(base, thr, prog, 0x704DF4u, 10, a, &ret)) return "the open call did not finish";
     if (vicat::Plausible(ret)) vicat::SnapRead(&why, ret + 8, 4);
-    char b[100];
-    std::snprintf(b, sizeof(b), "trainer: gun shop: the game answered %u", why);
+    char b[160];
+    std::snprintf(b, sizeof(b), "trainer: gun shop: the game answered %u (not while fighting: was %X, lifted)", why, wardhook::askMask.load());
     shvi::api()->log(b);
     return nullptr;
 }
