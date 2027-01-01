@@ -29,6 +29,42 @@ function Find-Warp([string]$path) {
         if ($d -and [IO.File]::Exists((Join-Path $d 'warp_game.dll')) -and [IO.File]::Exists((Join-Path $d 'warp-game.exe'))) { return (Get-Item -LiteralPath $d).FullName }
     }
 }
+function Find-Cnf([string]$path) {
+    $dir = "$path".Trim().Trim('"').TrimEnd('\')
+    if ([IO.File]::Exists($dir)) { $dir = Split-Path $dir }
+    if (-not $dir) { return }
+    foreach ($d in $dir, (Join-Path $dir 'bin')) {
+        if ([IO.File]::Exists((Join-Path $d 'cnf.exe'))) { return (Get-Item -LiteralPath $d).FullName }
+    }
+    if ([IO.Directory]::Exists($dir)) {
+        foreach ($x in Get-ChildItem -LiteralPath $dir -Directory -Force -ErrorAction SilentlyContinue) {
+            $d = Join-Path $x.FullName 'bin'
+            if ([IO.File]::Exists((Join-Path $d 'cnf.exe'))) { return $d }
+        }
+    }
+}
+function Select-Cnf {
+    $tops = @($here, (Split-Path $here), (Get-Location).Path, (Join-Path $env:USERPROFILE 'Downloads'), [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('MyDocuments'))
+    foreach ($v in [IO.DriveInfo]::GetDrives()) {
+        if ($v.DriveType -eq 'Fixed' -and $v.IsReady) { $tops += $v.Name; $tops += (Join-Path $v.Name 'Games') }
+    }
+    $seen = @{}
+    $found = New-Object Collections.Generic.List[string]
+    foreach ($t in $tops) {
+        if (-not $t -or -not [IO.Directory]::Exists($t)) { continue }
+        foreach ($d in @($t) + @(Get-ChildItem -LiteralPath $t -Directory -Filter '*cnf*' -ErrorAction SilentlyContinue | ForEach-Object FullName)) {
+            $c = Find-Cnf $d
+            if ($c -and -not $seen[$c]) { $seen[$c] = $true; $found.Add($c) }
+        }
+    }
+    if (-not $found.Count) { return }
+    Write-Host ''
+    Write-Host 'cnf found:' -ForegroundColor Cyan
+    for ($i = 0; $i -lt $found.Count; $i++) { Write-Host "  $($i + 1)) $($found[$i])" }
+    $n = 0
+    $reply = Read-Host 'Type its number to use it, or press Enter for your other emulators'
+    if ([int]::TryParse("$reply".Trim(), [ref]$n) -and $n -ge 1 -and $n -le $found.Count) { $found[$n - 1] }
+}
 function Find-Vise([string]$dir) {
     if ([IO.File]::Exists((Join-Path $dir 'vise_core.dll')) -and [IO.File]::Exists((Join-Path $dir 'xinput1_4.dll'))) { $dir }
 }
@@ -53,12 +89,16 @@ function Invoke-Vise([string]$what, [string]$dir) {
 
 if (-not [IO.File]::Exists((Join-Path $vise 'Install-VISE.cmd'))) { Stop-Install 'The vise folder is missing. Unzip the whole download, then run this again.' }
 if (-not $Folder -and $NoPrompt) { Stop-Install 'The folder of your emulator is needed: -Folder "<folder>"' }
+if (-not $Folder -and $ask) { $Folder = Select-Cnf }
 $lmb = Find-Lmb $Folder
 $warp = if (-not $lmb) { Find-Warp $Folder }
 if ($warp) { $lmb = $warp }
+$cnf = if (-not $lmb -and $Folder) { Find-Cnf $Folder }
+if ($cnf) { $lmb = $cnf }
 if ($lmb) { $Folder = $lmb }
 else {
     if (-not $Folder) {
+        Write-Host 'cnf: if it is not found, paste the folder that has launch.cmd in it.' -ForegroundColor Cyan
         Write-Host 'LMB (Larp More Better): if it is not in the list, paste the folder that has larp-launcher.exe in it.' -ForegroundColor Cyan
         Write-Host 'Warp: paste the folder that has Play.exe in it.' -ForegroundColor Cyan
     }
@@ -66,10 +106,12 @@ else {
     $lmb = Find-Lmb $Folder
     $warp = if (-not $lmb) { Find-Warp $Folder }
     if ($warp) { $lmb = $warp }
+    $cnf = if (-not $lmb -and $Folder) { Find-Cnf $Folder }
+    if ($cnf) { $lmb = $cnf }
     if ($lmb) { $Folder = $lmb }
 }
 if ($warp -and -not [IO.File]::Exists((Join-Path $warp 'warp-game.exe'))) { Stop-Install 'Warp is not set up yet. Start the game with it once, close it, then run this again.' }
-$sub = if ($lmb) { 'mods' } else { 'plugins' }
+$sub = if ($cnf) { 'vyne' } elseif ($lmb) { 'mods' } else { 'plugins' }
 if (-not $Folder) { Stop-Install 'No emulator folder was picked, so nothing was changed.' }
 if (-not (Test-Emulator $Folder)) { Stop-Install "There is no emulator .exe in $Folder" }
 Write-Host "Emulator: $Folder"
@@ -88,8 +130,16 @@ if ($Uninstall) {
         elseif ([IO.File]::Exists($p)) { Write-Host "Kept, it was changed: $p" }
     }
     Remove-Item -LiteralPath $record -Force
+    if ($cnf) { Remove-Item -LiteralPath (Join-Path $at 'vyne\vyne-loader.log') -Force -ErrorAction SilentlyContinue }
     $own = Join-Path $at "$sub\VYNE"
     foreach ($d in @(Get-ChildItem -LiteralPath $own -Directory | ForEach-Object FullName) + $own) { if (-not @(Get-ChildItem -LiteralPath $d -Force).Count) { Remove-Item -LiteralPath $d } }
+    if ($cnf) {
+        $d = Join-Path $at 'vyne'
+        if ([IO.Directory]::Exists($d) -and -not @(Get-ChildItem -LiteralPath $d -Force).Count) { Remove-Item -LiteralPath $d }
+        $d = Join-Path $at 'VYNE-backup'
+        $old = if ([IO.Directory]::Exists($d)) { Get-ChildItem -LiteralPath $d -Recurse -File -Filter 'XINPUT1_4.dll' | Sort-Object { $_.Directory.Name } | Select-Object -Last 1 }
+        if ($old -and -not [IO.File]::Exists((Join-Path $at 'XINPUT1_4.dll'))) { Copy-Item -LiteralPath $old.FullName -Destination $at; Write-Host 'The XINPUT1_4.dll that was there before VYNE is back.' }
+    }
     if ($list.vise -and $ask -and (Read-Host 'This installer also put VISE there. Remove VISE too? (y/N)') -match '^\s*y') { [void](Invoke-Vise 'uninstall' $at) }
     Write-Host ''
     Write-Host "VYNE is removed. Your settings stay in $sub\VYNE." -ForegroundColor Green
@@ -100,7 +150,13 @@ foreach ($f in (Join-Path $from 'VYNE.asi'), (Join-Path $from 'VYNE\shvi_core.dl
     if (-not [IO.File]::Exists($f)) { Stop-Install "A file is missing: $f`nUnzip the whole download, then run INSTALL-VYNE.cmd again." }
 }
 $added = $false
-if ($lmb) {
+if ($cnf) {
+    if (-not [IO.File]::Exists((Join-Path $here 'cnf\XINPUT1_4.dll'))) { Stop-Install "A file is missing: $(Join-Path $here 'cnf\XINPUT1_4.dll')`nUnzip the whole download, then run INSTALL-VYNE.cmd again." }
+    if ([IO.File]::Exists((Join-Path $cnf 'vyne\vyne-loader.txt'))) { Stop-Install 'VYNE already runs here through vyne\vyne-loader.txt, so nothing was changed.' }
+    if ([IO.File]::Exists((Join-Path $cnf 'vise_core.dll'))) { Stop-Install 'VISE is in this cnf and uses the same file (xinput1_4.dll), so nothing was changed. Take VISE out first, then run this again.' }
+    Write-Host 'This is cnf: VYNE goes in its bin folder. VISE is not needed.'
+}
+elseif ($lmb) {
     if ([IO.File]::Exists((Join-Path $lmb 'mods\vyne-loader.txt'))) { Stop-Install 'VYNE already runs here through mods\vyne-loader.txt, so nothing was changed.' }
     Write-Host "This is $(if ($warp) { 'Warp' } else { 'LMB' }): VYNE goes in its mods folder. VISE is not needed."
 }
@@ -124,8 +180,10 @@ $done = New-Object Collections.Generic.List[object]
 Write-Host ''
 Write-Host 'Installing VYNE...'
 try {
-    foreach ($f in Get-ChildItem -LiteralPath $from -Recurse -File) {
-        $name = "$sub\" + $f.FullName.Substring($from.Length + 1)
+    $all = @(Get-ChildItem -LiteralPath $from -Recurse -File | ForEach-Object { [pscustomobject]@{ FullName = $_.FullName; Name = "$sub\" + $_.FullName.Substring($from.Length + 1) } })
+    if ($cnf) { $all = @($all | Where-Object { $_.Name -ne 'vyne\VYNE.asi' }) + [pscustomobject]@{ FullName = (Join-Path $here 'cnf\XINPUT1_4.dll'); Name = 'XINPUT1_4.dll' } }
+    foreach ($f in $all) {
+        $name = $f.Name
         $to = Join-Path $at $name
         $new = Get-Hash $f.FullName
         $have = Get-Hash $to
@@ -150,7 +208,12 @@ $hooks = @('mods\ViceHook.dll', 'bin\ViceHook.dll' | ForEach-Object { Join-Path 
 if ($hooks -and -not $lmb) { Write-Host "Another ViceHook is in $($hooks -join ', '). Move it out if the game crashes: VISE has its own." -ForegroundColor Yellow }
 Write-Host ''
 Write-Host 'Done. Start the game the way you always do and press F4 to open VYNE.' -ForegroundColor Green
-if ($warp) { Write-Host 'In Warp, Play with mods has to be on (button Mods on the Play page).' -ForegroundColor Green }
+if ($cnf) {
+    if ([IO.Directory]::Exists((Join-Path $cnf 'keyboard-mouse'))) { Write-Host 'The keyboard and mouse patch is here too. It keeps working.' -ForegroundColor Green }
+    Write-Host 'A new cnf build comes in a new folder: run this again for that one.' -ForegroundColor Green
+}
+elseif ($warp) { Write-Host 'In Warp, Play with mods has to be on (button Mods on the Play page).' -ForegroundColor Green }
 elseif ($lmb) { Write-Host 'In the LMB launcher, leave Clean Session off: it starts the game without mods.' -ForegroundColor Green }
-Write-Host "If the menu does not open, look at start.log and shvi.log in $(Join-Path $at "$sub\VYNE")"
+if ($cnf) { Write-Host "If the menu does not open, look at $(Join-Path $at 'vyne\vyne-loader.log') and vyne\VYNE\shvi.log" }
+else { Write-Host "If the menu does not open, look at start.log and shvi.log in $(Join-Path $at "$sub\VYNE")" }
 exit 0

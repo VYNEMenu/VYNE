@@ -353,6 +353,12 @@ void W8Rows() {
     Int(C::Vehicle, "w8.routeopacity", "Arrows: see-through (%)", {}, 0, 0, 80, 10, none);
     Int(C::Vehicle, "w8.vsize", "Vehicle size (%, 100 = normal)", {}, 100, 10, 200, 5, none);
     ChoiceList(C::Vehicle, "w8.drivecam", "Driving camera", {}, {"The game's own", "Low chase", "Far chase", "Chopper", "Drone", "From above", "Bonnet", "Wheel", "Looking back", "Side", "Scooter"}, none);
+    Toggle(C::Misc, "bc.on", "Bodycam", {}, Hold::None, none);
+    Toggle(C::Misc, "bc.eyes", "First person with it", {}, Hold::None, none).on = true;
+    Toggle(C::Misc, "bc.ads", "Always aim down sight", {}, Hold::None, none).on = true;
+    Float(C::Misc, "bc.move", "Movement of the view", {}, 1.0f, 0.0f, 2.0f, 0.1f, none);
+    Float(C::Misc, "bc.weapon", "Movement of the weapon", {}, 1.0f, 0.0f, 2.0f, 0.1f, none);
+    Float(C::Misc, "bc.car", "Movement in vehicles", {}, 1.0f, 0.0f, 2.0f, 0.1f, none);
     Toggle(C::Vehicle, "w8.noidle", "No idle camera", {"_0xB1C4929E3F0CECF8"}, Hold::None, none);
     Action(C::Weapons, "w8.throwgun", "Throw the gun in your hands", {"SET_CURRENT_PED_WEAPON"}, [this](Ctx&, Feature&) { ThrowGun(); });
     Toggle(C::Weapons, "w8.throwkey", "Throw it with G (G again calls it back)", {}, Hold::None, none);
@@ -396,7 +402,7 @@ void W8Rows() {
 void W8Tick() {
     const std::uint64_t now = GetTickCount64();
     W8PushTick(now);
-    W8GoneTick(now), AutoTick(now), SizeTick(), DriveCamTick(now);
+    W8GoneTick(now), AutoTick(now), SizeTick(), DriveCamTick(now), BodycamTick(now);
     TornadoTick(now), QuakeTick(now), OrbitalTick(now), W8ShotTick(now), VaultTick(now);
     ThrowTick(now), PortalTick(now), PetTick(now), RouteTick(now);
 }

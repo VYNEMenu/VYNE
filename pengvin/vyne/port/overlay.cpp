@@ -176,6 +176,53 @@ void drawImage(const pengvin_overlay_t &o, const DrawItem &it, float W, float H)
     static const uint32_t ix[] = {0, 1, 2, 0, 2, 3};
     o.draw_mesh(o.ctx, g_canvas[it.image].id, v, 4, ix, 6);
 }
+
+// Triangles and lines of the object editor and the 3D pictures. Corners are shares of the screen; a
+// line's width is in pixels of a screen 1080 high.
+void drawMesh(const pengvin_overlay_t &o, const DrawItem &it, float W, float H) {
+    if (!it.mesh)
+        return;
+    constexpr size_t kBatch = 3000;  // whole triangles
+    static std::vector<Vertex> v;
+    static std::vector<uint32_t> ix;
+    v.clear();
+    const auto flush = [&] {
+        if (v.empty())
+            return;
+        while (ix.size() < v.size())
+            ix.push_back(uint32_t(ix.size()));
+        o.draw_mesh(o.ctx, 0, v.data(), v.size(), ix.data(), v.size());
+        v.clear();
+    };
+    const auto corner = [&](float x, float y, const Colour &c) {
+        v.push_back({x, y, 0, 0, c.r, c.g, c.b, c.a});
+    };
+    const auto &tri = it.mesh->tri;
+    for (size_t i = 0; i + 2 < tri.size(); i += 3) {
+        bool good = true;
+        for (size_t k = i; k < i + 3; ++k)
+            good = good && std::isfinite(tri[k].x) && std::isfinite(tri[k].y);
+        if (!good)
+            continue;
+        for (size_t k = i; k < i + 3; ++k)
+            corner(tri[k].x * W, tri[k].y * H, colour(tri[k].rgba));
+        if (v.size() >= kBatch)
+            flush();
+    }
+    flush();
+    for (const auto &l : it.mesh->line) {
+        const float x0 = l.x0 * W, y0 = l.y0 * H, x1 = l.x1 * W, y1 = l.y1 * H, n = std::hypot(x1 - x0, y1 - y0);
+        if (!(n > 0.01f) || !std::isfinite(n))
+            continue;
+        const float half = std::max(l.thick * H / 1080, 1.0f) / 2, ox = (y0 - y1) / n * half, oy = (x1 - x0) / n * half;
+        const Colour c = colour(l.rgba);
+        corner(x0 + ox, y0 + oy, c), corner(x1 + ox, y1 + oy, c), corner(x1 - ox, y1 - oy, c);
+        corner(x0 + ox, y0 + oy, c), corner(x1 - ox, y1 - oy, c), corner(x0 - ox, y0 - oy, c);
+        if (v.size() >= kBatch)
+            flush();
+    }
+    flush();
+}
 }  // namespace
 
 extern "C" void vyne_overlay(const void *surface) {
@@ -212,6 +259,9 @@ extern "C" void vyne_overlay(const void *surface) {
             break;
         case DrawItem::Kind::Image:
             drawImage(o, it, W, H);
+            break;
+        case DrawItem::Kind::Mesh:
+            drawMesh(o, it, W, H);
             break;
         }
     }

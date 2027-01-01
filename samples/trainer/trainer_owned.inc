@@ -121,7 +121,7 @@ void OwCarSpawn(const OwnedCar& c) {
     VgArm(c.model);
     const Ref car = NewSpawned(ctx_, c.model);
     if (!Valid(car) || !A::DOES_ENTITY_EXIST(car)) { Log("trainer: your cars: spawned, but the new car was not found"); return; }
-    if (FeatOn("veh.spawninside") && Valid(ctx_.ped)) { A::CLEAR_PED_TASKS_IMMEDIATELY(ctx_.ped, false, true); A::SET_PED_INTO_VEHICLE(ctx_.ped, car, -1); }
+    if (FeatOn("veh.spawninside") && Valid(ctx_.ped)) SeatIn(car);
     Log("trainer: your cars: spawned " + c.name + (c.parts.empty() ? ", no look kept: as it comes from the factory" : ""));
     if (c.parts.empty()) return;
     svCar_ = SvCarJob{}; svCar_.stage = 1; svCar_.car = car; svCar_.d.model = c.model; svCar_.d.plate = c.plate; svCar_.want = c.parts; svCar_.name = c.name; svCar_.from = GetTickCount64();

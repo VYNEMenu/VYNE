@@ -43,6 +43,10 @@ inline void UiDrawImage(std::int32_t slot, float x0, float y0, float x1, float y
     const float q[8] = {x0, y0, x1, y1, x2, y2, x3, y3};
     overlay::GlobalDrawList().AddImage(slot, q, rgba);
 }
+inline void UiDrawMesh(std::uint64_t tri, std::int32_t corners, std::uint64_t line, std::int32_t lines) {
+    overlay::GlobalDrawList().AddMesh(reinterpret_cast<const overlay::MeshCorner*>(tri), static_cast<std::size_t>(corners < 0 ? 0 : corners),
+                                      reinterpret_cast<const overlay::MeshLine*>(line), static_cast<std::size_t>(lines < 0 ? 0 : lines));
+}
 
 inline void UiDrawText(const char* utf8, float x, float y, float scale, std::int32_t font, std::uint32_t rgba,
                        std::int32_t align) {

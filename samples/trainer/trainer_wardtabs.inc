@@ -366,10 +366,26 @@ static void FillAll() {
     }
 }
 
+static bool Prepare() {
+    if (g_mechSlots.load(std::memory_order_acquire)) return true;
+    if (!g_base || !o_subcats) return false;
+    std::lock_guard<std::mutex> lk(g_mx);
+    if (!g_loaded) {
+        g_loaded = Load();
+        for (std::uint32_t i = 0; i < g_garms.size(); ++i) g_garmIdx.emplace(g_garms[i].id, i);
+    }
+    if (!g_loaded) return false;
+    vyhook::Begin();
+    FillAll();
+    vyhook::End();
+    return g_mechSlots.load(std::memory_order_acquire) != nullptr;
+}
+
 static std::uint64_t D_subcats(std::uint32_t catalog, std::uint64_t path, std::uint32_t flags) {
     static std::uint64_t last = 0;
     const std::uint64_t now = GetTickCount64();
-    if (now - last > 1500) {
+    const bool opening = wardhook::mechOwn.load(std::memory_order_relaxed) && !wardhook::moUp.load(std::memory_order_relaxed) && g_mechSlots.load(std::memory_order_acquire) && !g_mechStale;
+    if (!opening && now - last > 1500) {
         last = now;
         std::lock_guard<std::mutex> lk(g_mx);
         if (!g_loaded) {

@@ -2,6 +2,7 @@
 #include <wincodec.h>
 #include <map>
 #include <cmath>
+#include "trainer_bodycam.h"
 #include "trainer.hpp"
 namespace vyneknown = trainer::vyneknown;
 namespace { unsigned MechRealPart(unsigned id); }
@@ -1413,7 +1414,7 @@ void ScriptMain(void*) {
         for (ui::Action a; (a = g_input.Pop()) != ui::Action::None;) actions.push_back(a);
         g_input.SetOpenKey(static_cast<std::uint32_t>(t.HkMenuKey()));
         const bool capturing = t.HkCapturing();
-        const unsigned ownKeys = t.HkTick(t.Searching() || t.Browsing() || t.RootSearchActive() || GetTickCount64() < g_hush.load(), menu->IsOpen(), HkRow(*menu));
+        const unsigned ownKeys = t.HkTick(t.Searching() || t.DropOn() || t.Browsing() || t.RootSearchActive() || GetTickCount64() < g_hush.load(), menu->IsOpen(), HkRow(*menu));
         if (ownKeys & 1u) actions.push_back(ui::Action::Open);
         g_pad.Poll(now, menu->IsOpen(), t.Browsing() ? Pad::Browser : t.Searching() ? Pad::Box : t.RootSearchActive() ? Pad::Bar : Pad::Walk, static_cast<unsigned>(t.HkMenuPad()), actions);
         if (capturing || t.HkCapturing()) g_pad.mute = true;
@@ -1425,6 +1426,11 @@ void ScriptMain(void*) {
         wardhook::TellLook();
         shots::Keys(actions);
         if (capturing || t.HkCapturing()) actions.clear();
+        if (t.DropOn()) {
+            const bool leave = std::find(actions.begin(), actions.end(), ui::Action::Open) != actions.end();
+            actions.clear();
+            if (leave) t.DropMenuKey(); else if (menu->IsOpen()) menu->SetOpen(false);
+        }
         const bool spawnerPage = menu->IsOpen() && menu->Current().Title() == "Vehicle Spawner";
         (void)spawnerPage;
         for (ui::Action a : actions) {
@@ -1470,7 +1476,7 @@ void ScriptMain(void*) {
         if (menu->IsOpen()) t.BlockButtonA();
         if (menu->IsOpen() && !t.RootSearchActive()) t.BlockMenuNavKeys();
         static std::uint64_t typedAt = 0;
-        const bool typing = t.Searching() || t.Browsing() || t.RootSearchActive() || t.HkCapturing() || now < g_hush.load();
+        const bool typing = t.Searching() || t.DropOn() || t.Browsing() || t.RootSearchActive() || t.HkCapturing() || now < g_hush.load();
         if (typing) typedAt = now, g_forward = 0, g_back = 0;
         else if (typedAt) {
             bool held = false;
@@ -1485,6 +1491,7 @@ void ScriptMain(void*) {
             if (down && !f9 && !t.RootSearchActive()) t.WriteLightingReport();
             f9 = down;
         }
+        t.DropDraw(backend, style);
 
         if (t.Cover() > 0.0f) {
             ui::DrawList coverList;
@@ -2665,10 +2672,21 @@ void WardGates(unsigned long long obj, unsigned long long prog) {
         }
     wardhook::askMask.store(masks), wardhook::askGate.store(gate);
 }
+bool ScriptLook(std::atomic<long long>& next) {
+    static const long long step = [] { LARGE_INTEGER f; QueryPerformanceFrequency(&f); return f.QuadPart / 2500; }();
+    LARGE_INTEGER q;
+    QueryPerformanceCounter(&q);
+    long long n = next.load(std::memory_order_relaxed);
+    return q.QuadPart >= n && next.compare_exchange_strong(n, q.QuadPart + step);
+}
+void ScriptRuns(unsigned long long thr) {
+    unsigned char s = 0;
+    const unsigned char run = 1;
+    if (vicat::SnapRead(&s, thr + 0x10, 1) && s == 2) vicat::SnapWrite(thr + 0x10, &run, 1);
+}
 void WardAsk(void* ctx) {
-    static std::atomic<std::uint32_t> last{0};
-    const std::uint32_t now = GetTickCount();
-    if (last.exchange(now) == now) return;
+    static std::atomic<long long> next{0};
+    if (!ScriptLook(next)) return;
     wardhook::askLooks.fetch_add(1);
     const std::vector<unsigned long long> ts = vicat::StackThreads();
     unsigned root = 0;
@@ -2695,6 +2713,7 @@ void WardAsk(void* ctx) {
     WardGates(obj, head - 0xAC0648);
     t_wardBusy = true;
     const int rc = WardSeh(base, ts[0], &ref, a, &ret);
+    ScriptRuns(ts[0]);
     t_wardBusy = false;
     if (saved) vicat::SnapRead(reinterpret_cast<void*>(c[1]), reinterpret_cast<unsigned long long>(save), sizeof(save));
     unsigned why = 0, st = 0;
@@ -3549,7 +3568,7 @@ void PlateShot(unsigned char* buf) {
     static unsigned long long seenVisit = 0;
     float w[29];
     std::memcpy(w, buf, sizeof(w));
-    const unsigned long long visit = wardhook::mechHoldSince.load();
+    const unsigned long long hold = wardhook::mechHoldSince.load(), visit = hold ? hold : wardhook::mechOwn.load();
     const float cx = wardhook::carX.load(), cy = wardhook::carY.load(), fx = -std::sin(w[16]), fy = std::cos(w[16]);
     const bool plain = std::isfinite(w[16]) && std::fabs(w[16]) <= 7.0f && w[18] > 0.3f && w[18] < 12.0f;
     if (!plain) return;
@@ -3626,11 +3645,11 @@ void CrCall(NativeFn orig, void* ctx, const char* name) {
                 }
             }
         }
-        if (wardhook::bayGot.load() && wardhook::carGot.load() && w12 == 0) {
+        if (wardhook::bayGot.load() && wardhook::carGot.load() && (w12 == 0 || wardhook::mechOwn.load())) {
             const float bx = wardhook::bayX.load(), by = wardhook::bayY.load(), bz = wardhook::bayZ.load();
             const float cx = wardhook::carX.load(), cy = wardhook::carY.load(), cz = wardhook::carZ.load();
             const float dx = f[0] - bx, dy = f[1] - by;
-            if (dx * dx + dy * dy < 900.0f && std::fabs(f[2] - bz) < 12.0f && (cx - bx) * (cx - bx) + (cy - by) * (cy - by) > 0.25f) {
+            if (dx * dx + dy * dy < 900.0f && std::fabs(f[2] - bz) < 12.0f && (wardhook::mechOwn.load() || (cx - bx) * (cx - bx) + (cy - by) * (cy - by) > 0.25f)) {
                 std::memcpy(swapBuf, now, kCrLen);
                 const float tdx = cx - bx, tdy = cy - by, tdz = cz - bz;
                 const unsigned carWord = 0xFF32FFA0u;
@@ -3641,6 +3660,10 @@ void CrCall(NativeFn orig, void* ctx, const char* name) {
                     std::memcpy(&wc, now + 16 * c + 12, 4);
                     if (wc == 0 && (p[0] != 0.0f || p[1] != 0.0f)) {
                         p[0] += tdx, p[1] += tdy, p[2] += tdz;
+                        if (wardhook::mechOwn.load() && p[2] > cz + 0.45f) {
+                            if (c == 0) { char l[120]; std::snprintf(l, sizeof(l), "trainer: mechanic camera: the first shot lowered by %.2f m", p[2] - cz - 0.05f); shvi::api()->log(l); }
+                            p[2] = cz + 0.05f;
+                        }
                         std::memcpy(swapBuf + 16 * c, p, 12);
                         std::memcpy(swapBuf + 16 * c + 12, &carWord, 4);
                     }
@@ -3877,9 +3900,93 @@ static int ShopScriptRequest(char* said, unsigned n, unsigned hash = 0x9866AF61u
         return 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) { std::snprintf(said, n, "script load request crashed (caught)"); return 0; }
 }
+static volatile long g_keepHeld[2] = {};
+static std::atomic<bool> g_everKept{false};
 static int ShopKeep(int slot, unsigned hash, char* said, unsigned n) {
-    static volatile long held[2] = {};
-    return slot >= 0 && slot < 2 ? ShopScriptRequest(said, n, hash, &held[slot]) : 0;
+    if (slot < 0 || slot > 1) return 0;
+    g_everKept.store(true);
+    return ShopScriptRequest(said, n, hash, &g_keepHeld[slot]);
+}
+static int ShopDrop() {
+    unsigned char* b = g_ssBase;
+    static constexpr unsigned char kReq[10] = {0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x30};
+    if (!b || std::memcmp(b + 0x04FEFC40u, kReq, 10) != 0) return 0;
+    int n = 0;
+    for (volatile long* h : {&g_keepHeld[0], &g_keepHeld[1], &g_shopLoadHandle}) {
+        if (!(*h & 0x10000000)) continue;
+        __try { reinterpret_cast<char(__fastcall*)(volatile long*, int, int)>(b + 0x04FEFC40u)(h, -1, 40), ++n; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
+    return n;
+}
+static unsigned ScriptFile(unsigned hash) {
+    unsigned char* b = g_ssBase;
+    __try {
+        const unsigned cnt = *reinterpret_cast<unsigned*>(b + 0x09DD7C60u);
+        auto* buckets = *reinterpret_cast<unsigned**>(b + 0x09DD7C58u);
+        auto* ents = *reinterpret_cast<unsigned char**>(b + 0x09DD7C48u);
+        if (!cnt || !buckets || !ents) return 0;
+        unsigned i = buckets[hash % cnt];
+        for (int guard = 0; i != 0xFFFFFFFFu && guard < 100000; ++guard) {
+            const unsigned* e = reinterpret_cast<const unsigned*>(ents + 12ull * i);
+            if (e[0] == hash) {
+                if ((e[1] & 0x3FFFFF) == 0x3FFFFF) return 0;
+                unsigned idx = 0;
+                reinterpret_cast<unsigned long long(__fastcall*)(int, unsigned*, int)>(b + 0x04D9EDB0u)(
+                    *reinterpret_cast<int*>(b + 0x09DD7BD0u), &idx, static_cast<int>((e[1] & 0x3FFFFF) | ((*reinterpret_cast<unsigned*>(b + 0x09DD7BD4u) & 0x3F) << 22)));
+                return idx;
+            }
+            i = e[2];
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return 0;
+}
+static void (*g_packsOutOrig)(void*, unsigned) = nullptr;
+static int PacksOutFiles(unsigned* stuck) {
+    static constexpr unsigned kAll[11] = {0x9866AF61u, 0xE47A9882u, 0x5B5EEFFEu, 0x0E8E47D1u, 0x17CA1D94u, 0xC3607FD5u, 0x08D17348u, 0xE435BF6Cu, 0xB407AF85u, 0xB6CB0CEBu, 0x48391B87u};
+    int out = 0;
+    *stuck = 0;
+    for (int i = 0; i < 2; ++i) {
+        const unsigned f = ScriptFile(kAll[i]);
+        if (!f) continue;
+        bool gone = false;
+        __try { gone = (reinterpret_cast<unsigned long long(__fastcall*)(unsigned)>(g_ssBase + 0x04F665E0u)(f) & 0xFF) != 0; } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        gone ? ++out : *stuck |= 1u << i;
+    }
+    if (*stuck) return out;
+    for (int round = 0; round < 9; ++round) {
+        unsigned left = 0;
+        for (int i = 2; i < 11; ++i) {
+            const unsigned f = ScriptFile(kAll[i]);
+            if (!f) continue;
+            __try { if (!(reinterpret_cast<unsigned long long(__fastcall*)(unsigned)>(g_ssBase + 0x04F665E0u)(f) & 0xFF)) left |= 1u << i; } __except (EXCEPTION_EXECUTE_HANDLER) { left |= 1u << i; }
+        }
+        if (left == *stuck && round) break;
+        *stuck = left;
+        if (!left) break;
+    }
+    return out;
+}
+static void PacksOutDetour(void* a, unsigned b) {
+    if (g_everKept.load()) {
+        const int n = ShopDrop();
+        unsigned stuck = 0;
+        const int out = PacksOutFiles(&stuck);
+        static std::atomic<int> said{0};
+        if (said.fetch_add(1) < 40) {
+            char m[150];
+            std::snprintf(m, sizeof(m), "trainer: story packs change: %d holds given back, %d shop scripts out, still needed by the game %03X", n, out, stuck);
+            shvi::api()->log(m);
+        }
+    }
+    g_packsOutOrig(a, b);
+}
+static void PacksOutInstall(unsigned char* base) {
+    static constexpr unsigned char kPo[16] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x68}, kUn[10] = {0x56, 0x48, 0x83, 0xec, 0x20, 0x89, 0xce, 0xe8, 0xa4, 0x87};
+    unsigned char* p = base + 0x02755160u;
+    const bool ok = std::memcmp(p, kPo, 16) == 0 && base[0x04F665E0u] == 0xE9 && std::memcmp(base + 0x04F665F0u, kUn, 10) == 0 &&
+                    MH_CreateHook(p, reinterpret_cast<void*>(&PacksOutDetour), reinterpret_cast<void**>(&g_packsOutOrig)) == MH_OK && vyhook::On(p) == MH_OK;
+    wardhook::shopDrop = &ShopDrop;
+    shvi::api()->log(ok ? "trainer: save loading: kept scripts are given back first" : "trainer: save loading: hook FAILED (bytes differ)");
 }
 static int ShopStartHere(char* said, unsigned n) {
     if (!g_ssOrig) { std::snprintf(said, n, "start hook not on"); return 0; }
@@ -4310,6 +4417,12 @@ void CtlDetour(void* ctx) {
         const auto* rr = static_cast<std::uint64_t* const*>(ctx)[1];
         TraceLog("ADD_CONTROL_REQUEST", *static_cast<std::uint64_t* const*>(ctx), 3, rr ? static_cast<long long>(*rr) : 0);
     }
+    if (wardhook::mechOwn.load(std::memory_order_relaxed)) {
+        const auto* q = static_cast<std::uint64_t* const*>(ctx)[1];
+        const auto* w = *static_cast<std::uint64_t* const*>(ctx);
+        std::lock_guard<std::mutex> l(wardhook::ctlMu);
+        if (q && *q && w && static_cast<unsigned>(w[0]) == 0x7685CCABu && wardhook::ctlKill.size() < 16) wardhook::ctlKill.push_back(*q);
+    }
     if (!wardhook::mechHoldSince.load(std::memory_order_relaxed)) return;
     if (g_curTid && vicat::StackRoot() == 0x9866AF61u) {
         const unsigned tid = SafeCurTid();
@@ -4636,9 +4749,8 @@ unsigned long long ShopMake(unsigned long long thr, unsigned long long prog, uns
     return good && r2 > 0 && r3 > 0 && is == was + 1 ? live : 0;
 }
 void ShopAsk(void* ctx) {
-    static std::atomic<std::uint32_t> last{0};
-    const std::uint32_t now = GetTickCount();
-    if (last.exchange(now) == now) return;
+    static std::atomic<long long> next{0};
+    if (!ScriptLook(next)) return;
     wardhook::shopLooks.fetch_add(1);
     const std::vector<unsigned long long> ts = vicat::StackThreads();
     if (ts.size() != 1) { wardhook::shopMany.fetch_add(1); return; }
@@ -4711,6 +4823,7 @@ void ShopAsk(void* ctx) {
     if (wardhook::shopScreen.load()) WardGates(obj, prog);
     t_wardBusy = true;
     const int rc = WardSehN(base, ts[0], &ref, argc, a, ret);
+    ScriptRuns(ts[0]);
     t_wardBusy = false;
     if (saved) vicat::SnapRead(reinterpret_cast<void*>(c[1]), reinterpret_cast<unsigned long long>(save), sizeof(save));
     unsigned why = 0, st = 0;
@@ -4782,6 +4895,38 @@ unsigned ScriptRootNow() {
     return vicat::SnapRead(&t, t, 8) && vicat::SnapRead(&c, t + 0x1478, 8) && c && vicat::SnapRead(&thr, c + 8, 8) && vicat::ThreadCheck(thr, &root) ? root : 0u;
 }
 #include "trainer_gunshopvm.inc"
+#include "trainer_mechownvm.inc"
+void ShopShow(void* ctx) {
+    static std::atomic<long long> next{0};
+    if (!ScriptLook(next)) return;
+    const std::vector<unsigned long long> ts = vicat::StackThreads();
+    unsigned root = 0;
+    if (ts.size() != 1 || !vicat::ThreadCheck(ts[0], &root) || root != 0x5B5EEFFEu) return;
+    unsigned long long size = 0, c[2] = {};
+    std::uint64_t save[64] = {};
+    if (!vicat::SnapRead(c, reinterpret_cast<unsigned long long>(ctx), 16)) return;
+    const int kind = wardhook::soShow.exchange(0) - 1;
+    if (kind < 0 || kind > 1) return;
+    const unsigned long long prog = wardhook::shopProg.load(), type = wardhook::shopType.load(), scr = vicat::ScreenIn(wardhook::makeList.load(), type);
+    const char* why = nullptr;
+    unsigned char* base = vicat::TitleBase(&size);
+    const unsigned long long scene = scr ? mechown::R8(scr + (kind ? 0x128 : 0x108)) : 0;
+    const unsigned state = scene ? mechown::R4(scene + (kind ? 0x60 : 0x80)) : 0, effect = scr ? mechown::R4(scr + (kind ? 0x15C : 0x190)) & (kind ? 2u : 1u) : 1u;
+    if (!base || !prog || type != prog + (kind ? 0xCB1AD0ull : 0xB44CE8ull) || mechown::R4(prog + 0xF8) != 0x009D2547u) why = "another build";
+    else if (!scr || (state & 0x38) != 8) why = "not needed";
+    else if (effect) why = "the game does it itself";
+    else {
+        const bool saved = c[1] && vicat::SnapRead(save, c[1], sizeof(save));
+        const std::uint64_t a[1] = {scr};
+        t_wardBusy = true;
+        if (!mechown::Call(mechown::Turn{base, ts[0]}, prog, kind ? 0x725ED3u : 0x697F10u, 1, a)) why = "FAILED";
+        t_wardBusy = false;
+        if (saved) vicat::SnapWrite(c[1], save, sizeof(save));
+    }
+    char b[120];
+    std::snprintf(b, sizeof(b), "trainer: shops own: show step: %s (scene was %X)", why ? why : "run", state);
+    shvi::api()->log(b);
+}
 #include "trainer_studio.inc"
 void (*g_skyOrig)() = nullptr;
 void MechLight(float* v, unsigned char* base) {
@@ -4817,6 +4962,7 @@ void MechLight(float* v, unsigned char* base) {
 }
 void (*g_rainOrig)(unsigned char*) = nullptr;
 volatile float* g_rainSpeed = nullptr;
+volatile float* g_rainPace = nullptr;
 void RainDraw(unsigned char* job) {
     static LARGE_INTEGER last{}, freq{};
     const bool on = skyhook::rainUntil.load(std::memory_order_relaxed) > GetTickCount64();
@@ -4827,12 +4973,17 @@ void RainDraw(unsigned char* job) {
     last = t;
     *g_rainSpeed = on ? 1.0f : 0.0f;
     if (float* dt = reinterpret_cast<float*>(job + 0xEB0); on && !(*dt > 0.0001f)) *dt = real > 0.05f ? 0.05f : real > 0.0f ? real : 0.0f;
+    const float pace = *g_rainPace;
+    const bool fall = !(pace > 0.0001f) && (on || skyhook::liveUntil.load(std::memory_order_relaxed) > GetTickCount64());
+    if (fall) *g_rainPace = 1.0f;
     g_rainOrig(job);
+    if (fall && *g_rainPace == 1.0f) *g_rainPace = pace;
 }
 bool RainHook(unsigned char* base, unsigned long long size) {
     static constexpr unsigned char kDraw[7] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20}, kTime[8] = {0xC5, 0xFA, 0x10, 0x86, 0xB0, 0x0E, 0x00, 0x00}, kZero[9] = {0xC5, 0xF8, 0x57, 0xC0, 0xE9, 0x71, 0xFE, 0xFF, 0xFF},
-                                   kBack[9] = {0xC5, 0xFA, 0x11, 0x84, 0x24, 0xC0, 0x00, 0x00, 0x00};
-    if (size < 0x011A9500u || std::memcmp(base + 0x011A8B30u, kDraw, 7) || std::memcmp(base + 0x011A8BA6u, kTime, 8) || std::memcmp(base + 0x011A9401u, kZero, 9) || std::memcmp(base + 0x011A927Bu, kBack, 9)) return false;
+                                   kBack[9] = {0xC5, 0xFA, 0x11, 0x84, 0x24, 0xC0, 0x00, 0x00, 0x00}, kPace[8] = {0xC5, 0xFA, 0x10, 0x3D, 0xC4, 0x73, 0xCC, 0x08};
+    if (size < 0x011A9500u || std::memcmp(base + 0x011A8B30u, kDraw, 7) || std::memcmp(base + 0x011A8BA6u, kTime, 8) || std::memcmp(base + 0x011A9401u, kZero, 9) || std::memcmp(base + 0x011A927Bu, kBack, 9) || std::memcmp(base + 0x011A8C10u, kPace, 8)) return false;
+    g_rainPace = reinterpret_cast<volatile float*>(base + 0x09E6FFDCu);
     unsigned char* cave = nullptr;
     for (unsigned long long off = (size + 0xFFFF) & ~0xFFFFull; off < 0x60000000ull && !cave; off += 0x10000)
         cave = static_cast<unsigned char*>(VirtualAlloc(base + off, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
@@ -4854,6 +5005,65 @@ bool RainHook(unsigned char* base, unsigned long long size) {
     VirtualProtect(site, 8, old, &old);
     FlushInstructionCache(GetCurrentProcess(), site, 8);
     return vyhook::On(base + 0x011A8B30u) == MH_OK;
+}
+bool (*g_studioAskOrig)(int) = nullptr;
+unsigned char* g_studioAskBase = nullptr;
+bool StudioOpenAsk(int state) {
+    if (state == 2) {
+        const auto from = static_cast<unsigned long long>(reinterpret_cast<unsigned char*>(_ReturnAddress()) - g_studioAskBase);
+        if (from == 0x00E5F8D0u || from == 0x00321C9Du || from == 0x019A9A0Eu || from == 0x04F7B5D5u || from == 0x03AE41D4u) {
+            const unsigned long long now = GetTickCount64();
+            if (skyhook::liveUntil.load(std::memory_order_relaxed) > now || (from == 0x00E5F8D0u && skyhook::rainUntil.load(std::memory_order_relaxed) > now)) return false;
+        }
+    }
+    return state == 2;
+}
+bool LiveHook(unsigned char* base, unsigned long long size) {
+    static constexpr unsigned char kAsk[7] = {0x83, 0xF9, 0x02, 0x0F, 0x94, 0xC0, 0xC3}, kPeople[12] = {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x8A, 0x05, 0x6C, 0x4C, 0xC7, 0x07};
+    if (size < 0x04F7B700u || std::memcmp(base + 0x04EEC1E0u, kAsk, 7) || std::memcmp(base + 0x023619A0u, kPeople, 12)) return false;
+    for (const unsigned at : {0x00E5F8CBu, 0x00321C98u, 0x019A9A09u, 0x04F7B5D0u, 0x03AE41CFu}) {
+        int r = 0;
+        std::memcpy(&r, base + at + 1, 4);
+        if (base[at] != 0xE8 || at + 5 + r != 0x04EEC1E0u) return false;
+    }
+    g_studioAskBase = base;
+    if (MH_CreateHook(base + 0x04EEC1E0u, reinterpret_cast<void*>(&StudioOpenAsk), reinterpret_cast<void**>(&g_studioAskOrig)) != MH_OK || vyhook::On(base + 0x04EEC1E0u) != MH_OK) return false;
+    skyhook::peopleForStudio = reinterpret_cast<void (*)(bool)>(base + 0x023619A0u);
+    return true;
+}
+void (*g_pictureOrig)(float*) = nullptr;
+void PictureCam(float* f) {
+    float kept[12];
+    const bool turned = bodycam::g_any.load(std::memory_order_relaxed) && f && bodycam::Picture(f, kept);
+    g_pictureOrig(f);
+    if (turned) std::memcpy(f, kept, sizeof(kept));
+}
+bool PictureHook(unsigned char* base, unsigned long long size) {
+    static constexpr unsigned char kHead[9] = {0x56, 0x57, 0x48, 0x81, 0xEC, 0xF8, 0, 0, 0}, kCall[8] = {0x48, 0x8D, 0x8C, 0x24, 0xD0, 0x01, 0, 0};
+    if (size < 0x099FF000u || std::memcmp(base + 0x00F51CB0u, kHead, 9) || std::memcmp(base + 0x00C6CB18u, kCall, 8)) return false;
+    bodycam::g_base = base;
+    unsigned char* cave = nullptr;
+    for (unsigned long long off = (size + 0xFFFF) & ~0xFFFFull; off < 0x60000000ull && !cave; off += 0x10000)
+        cave = static_cast<unsigned char*>(VirtualAlloc(base + off, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    if (!cave) return false;
+    static constexpr unsigned char kIn[8] = {0x5F, 0x5E, 0xFF, 0x25, 0, 0, 0, 0}, kGo[6] = {0xFF, 0x25, 0, 0, 0, 0};
+    void* to = reinterpret_cast<void*>(&PictureCam);
+    std::memcpy(cave, kIn, 8), std::memcpy(cave + 8, &to, 8);
+    to = base + 0x00F51CB9u;
+    std::memcpy(cave + 0x20, kHead, 9), std::memcpy(cave + 0x29, kGo, 6), std::memcpy(cave + 0x2F, &to, 8);
+    FlushInstructionCache(GetCurrentProcess(), cave, 0x40);
+    g_pictureOrig = reinterpret_cast<void (*)(float*)>(cave + 0x20);
+    unsigned char *site = base + 0x00F51CB0u, q[8];
+    DWORD was = 0;
+    if (!VirtualProtect(site, 8, PAGE_EXECUTE_READWRITE, &was)) return false;
+    const int r = static_cast<int>(cave - (site + 7));
+    std::memcpy(q, site, 8), q[2] = 0xE9, std::memcpy(q + 3, &r, 4);
+    long long v;
+    std::memcpy(&v, q, 8);
+    InterlockedExchange64(reinterpret_cast<volatile long long*>(site), v);
+    VirtualProtect(site, 8, was, &was);
+    FlushInstructionCache(GetCurrentProcess(), site, 8);
+    return true;
 }
 void SkyFrame() {
     g_skyOrig();
@@ -5034,6 +5244,8 @@ void WardTimer(void* ctx) {
     if (wardhook::askObj.load(std::memory_order_relaxed) && !t_wardBusy) WardAsk(ctx);
     if (wardhook::phAsk.load(std::memory_order_relaxed) && !t_wardBusy) StudioAsk(ctx);
     if (wardhook::ownAsk.load(std::memory_order_relaxed) && !t_wardBusy) OwnAsk(ctx);
+    if (wardhook::moJob.load(std::memory_order_relaxed) && !t_wardBusy) mechown::Ask(ctx);
+    if (wardhook::soShow.load(std::memory_order_relaxed) && !t_wardBusy) ShopShow(ctx);
     g_timerOrig(ctx);
     if (wardhook::makeList.load(std::memory_order_relaxed) && !t_wardBusy) TatStep(ctx);
     if (wardhook::gsRun.load(std::memory_order_relaxed) && !t_wardBusy) GsStep(ctx);
@@ -5086,6 +5298,25 @@ constexpr WaitSpot kWait[3] = {{0x5A875u, {0xf6, 0xc2, 0x3d, 0x33, 0xa7, 0xb6}, 
                                {0x5E9E73u, {0xf6, 0xc2, 0x55, 0xf1, 0xa7, 0xb6}, {0xf6, 0xc2, 0x59, 0xb5, 0xa7, 0xb6}},
                                {0x6B1BE7u, {0xf6, 0xc2, 0x55, 0xf1, 0xa7, 0xb6}, {0xf6, 0xc2, 0x59, 0xb5, 0xa7, 0xb6}}};
 std::atomic<unsigned long long> g_waitCode{0};
+unsigned g_waitPts = 3500;
+void WaitBytes(const WaitSpot& s, unsigned char out[6]) {
+    std::memcpy(out, s.now, 6);
+    if (&s == &kWait[0]) return;
+    const unsigned e = mechown::Operand(g_waitPts);
+    std::memcpy(out + 2, &e, 4);
+}
+bool WaitPace(int points) {
+    std::lock_guard<std::mutex> lock(g_ownMu);
+    const unsigned long long code = g_waitCode.load();
+    if (!code || points < 400 || points > 20000) return false;
+    if (static_cast<unsigned>(points) == g_waitPts) return true;
+    unsigned char a[6] = {}, w[6] = {};
+    for (int i = 1; i < 3; ++i) { WaitBytes(kWait[i], w); if (!vicat::SnapRead(a, code + kWait[i].at, 6) || std::memcmp(a, w, 6)) return false; }
+    g_waitPts = static_cast<unsigned>(points);
+    const unsigned e = mechown::Operand(g_waitPts);
+    for (int i = 1; i < 3; ++i) vicat::SnapWrite(code + kWait[i].at + 2, &e, 4);
+    return true;
+}
 bool WaitPatch(unsigned long long prog) {
     std::lock_guard<std::mutex> lock(g_ownMu);
     if (g_waitCode.load()) return true;
@@ -5097,7 +5328,7 @@ bool WaitPatch(unsigned long long prog) {
         ok = ok && vicat::SnapRead(a, code + s.at, 6) && !std::memcmp(a, s.was, 6);
     }
     if (ok) {
-        g_waitCode.store(code);
+        g_waitCode.store(code), g_waitPts = 3500;
         for (const WaitSpot& s : kWait) ok = vicat::SnapWrite(code + s.at, s.now, 6) && ok;
     }
     shvi::api()->log(ok ? "trainer: screen wait: 60 s to load instead of 7, 9 times the work per frame" : "trainer: screen wait: the script differs, not changed");
@@ -5128,8 +5359,9 @@ void WaitRestore() {
     const unsigned long long code = g_waitCode.exchange(0);
     if (!code) return;
     for (const WaitSpot& s : kWait) {
-        unsigned char a[6] = {};
-        if (vicat::SnapRead(a, code + s.at, 6) && !std::memcmp(a, s.now, 6)) vicat::SnapWrite(code + s.at, s.was, 6);
+        unsigned char a[6] = {}, w[6] = {};
+        WaitBytes(s, w);
+        if (vicat::SnapRead(a, code + s.at, 6) && !std::memcmp(a, w, 6)) vicat::SnapWrite(code + s.at, s.was, 6);
     }
     shvi::api()->log("trainer: screen wait: the game's own again");
 }
@@ -6013,6 +6245,19 @@ template <int N> void ItemTrace(void* ctx) {
         unsigned long long oc = 0, oa = 0;
         mechOpen = vicat::SnapRead(&oc, reinterpret_cast<unsigned long long>(ctx), 8) && vicat::SnapRead(&oa, oc, 8) && (MechLockOpen(static_cast<unsigned>(oa)) || (wardhook::toolsOpen.load(std::memory_order_relaxed) && wardhook::StoryTool(static_cast<unsigned>(oa))));
     }
+    static const bool isPlain = std::strcmp(g_tn[N].name, "UNLOCK_IS_UNLOCKED") == 0;
+    if (isPlain && wardhook::wardFull.load(std::memory_order_relaxed)) {
+        unsigned long long fc[2] = {}, fa = 0, was = 0;
+        if (vicat::SnapRead(fc, reinterpret_cast<unsigned long long>(ctx), 16) && vicat::SnapRead(&fa, fc[0], 8) && static_cast<unsigned>(fa) == 0xFB488E67u) {
+            g_tnOrig[N](ctx);
+            if (!vicat::Plausible(fc[1]) || !vicat::SnapRead(&was, fc[1], 8) || !(was & 0xFF)) return;
+            const unsigned long long no = 0;
+            vicat::SnapRead(reinterpret_cast<void*>(fc[1]), reinterpret_cast<unsigned long long>(&no), 8);
+            static std::atomic<int> said{0};
+            if (said.fetch_add(1) < 6) shvi::api()->log("trainer: wardrobe: this chapter has the small wardrobe, VYNE opens the full one");
+            return;
+        }
+    }
     if (isMore) {
         unsigned long long mc[2] = {}, ma = 0;
         g_tnOrig[N](ctx);
@@ -6513,6 +6758,14 @@ static unsigned long long __fastcall EntPlaceDetour(void* e, const float* m, uns
             std::memcpy(n, m, 64);
             n[7] = n[11] = placehook::extra.load(std::memory_order_relaxed);
             placehook::carHits.fetch_add(1, std::memory_order_relaxed);
+            return g_entPlace(e, n, a, b, c);
+        }
+        for (int i = 0, k = placehook::thingsN.load(std::memory_order_acquire); i < k; ++i) {
+            const auto& t = placehook::things[i];
+            if (t.who.load(std::memory_order_relaxed) != who) continue;
+            alignas(32) float n[16];
+            std::memcpy(n, m, 64);
+            n[7] = t.wide.load(std::memory_order_relaxed), n[11] = t.high.load(std::memory_order_relaxed);
             return g_entPlace(e, n, a, b, c);
         }
         if (who == placehook::gun.load(std::memory_order_relaxed)) {
@@ -7040,8 +7293,12 @@ void InstallWardHooks() {
         MH_CreateHook(base + 0x052A9590u, reinterpret_cast<void*>(&SkyFrame), reinterpret_cast<void**>(&g_skyOrig)) == MH_OK && vyhook::On(base + 0x052A9590u) == MH_OK)
         skyhook::ready.store(true);
     shvi::api()->log(skyhook::ready.load() ? "trainer: weather sliders hook: ok" : "trainer: weather sliders hook: FAILED");
+    bodycam::g_ready.store(PictureHook(base, size));
+    shvi::api()->log(bodycam::g_ready.load() ? "trainer: bodycam: ok" : "trainer: bodycam: FAILED, the view does not move");
     skyhook::rainReady.store(RainHook(base, size));
     shvi::api()->log(skyhook::rainReady.load() ? "trainer: photo studio rain: ok" : "trainer: photo studio rain: FAILED, the rain stands still with the time");
+    skyhook::liveReady.store(LiveHook(base, size));
+    shvi::api()->log(skyhook::liveReady.load() ? "trainer: photo studio rain and hair: ok" : "trainer: photo studio rain and hair: FAILED, no rain while time runs");
     shvi::api()->log(g_studioReady ? "trainer: photo studio hook: ok" : "trainer: photo studio hook: FAILED, its buttons can't be hidden");
     shvi::api()->log(wardhook::askReady.load() ? "trainer: wardrobe timer hook: ok" : "trainer: wardrobe timer hook: FAILED");
     static constexpr unsigned char kColl[14] = {0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xce, 0x78};
@@ -7112,7 +7369,9 @@ void InstallWardHooks() {
             unsigned char* ps = base + 0x029DE990u;
             const bool ss = std::memcmp(ps, kSs, sizeof(kSs)) == 0 && MH_CreateHook(ps, reinterpret_cast<void*>(&ScriptStartDetour), reinterpret_cast<void**>(&g_ssOrig)) == MH_OK &&
                             vyhook::On(ps) == MH_OK;
+            wardhook::mechOp = &mechown::Op;
             if (ss) wardhook::shopKeep = &ShopKeep, wardhook::shopStart = &ShopStartHere, g_ssBase = base, wardhook::dumpShopArg = &DumpShopArg;
+            if (ss) PacksOutInstall(base);
             wardhook::askRootsLog = &AskRootsLog;
             wardhook::shootAny = &shootany::Set, wardhook::noCombatTag = &shootany::WeaponsAnywhere, wardhook::zoneNow = &shootany::ZoneNow, wardhook::detonateNote = &shootany::DetonateNote;
             wardtabs::Install(base);
@@ -7161,7 +7420,7 @@ void InstallWardHooks() {
         if (!shape || MH_CreateHook(at, reinterpret_cast<void*>(&WardVisible), reinterpret_cast<void**>(&g_visOrig)) != MH_OK || vyhook::On(at) != MH_OK)
             shvi::api()->log("trainer: wardrobe visible hook: FAILED");
         wardhook::report = &OwnRestore;
-        wardhook::waitLonger = &WaitPatch;
+        wardhook::waitLonger = &WaitPatch, wardhook::waitPace = &WaitPace;
         wardhook::waitBack = &WaitRestore;
         wardhook::keepOutfits = &KeepOutfits;
         wardhook::gunShopLists = &wardtabs::GunShopLists;

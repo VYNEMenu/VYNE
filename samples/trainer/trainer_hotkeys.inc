@@ -262,7 +262,12 @@ void VgTick(std::uint64_t now) {
     if (!Valid(vg_.car))
         for (const Ref& v : Nearby(ctx_, SHVI_ENTITY_VEHICLE, 300.0f, true)) {
             if (!Valid(v) || ModelOf(v) != vg_.model || !A::DOES_ENTITY_EXIST(v)) continue;
-            if (std::none_of(preSpawnVeh_.begin(), preSpawnVeh_.end(), [&](const Ref& p) { return Same(p, v); })) { vg_.car = v; TrkWatch(v); break; }
+            if (std::none_of(preSpawnVeh_.begin(), preSpawnVeh_.end(), [&](const Ref& p) { return Same(p, v); })) {
+                vg_.car = v; TrkWatch(v);
+                if (FeatOn("veh.delprev") && Valid(spawnedLast_) && !Same(spawnedLast_, v) && A::DOES_ENTITY_EXIST(spawnedLast_)) OldCarGoes(spawnedLast_);
+                spawnedLast_ = v;
+                break;
+            }
         }
     if (!Valid(vg_.car)) return;
     if (!A::DOES_ENTITY_EXIST(vg_.car)) { vg_ = VgJob{}; return; }

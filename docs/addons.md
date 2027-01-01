@@ -900,27 +900,11 @@ end)
 
 | Name | What it is | Kind |
 |---|---|---|
-| `obj.editor` | Place and edit objects in Freecam2 | Switch |
-| `obj.group` | 1. Kind of object | List |
-| `obj.prop` | 2. Object | List |
-| `obj.search` | Search objects (type a word, Enter spawns it) | Button |
-| `obj.spawn` | 3. Spawn it ahead of you | Button |
+| `obj.editor` | Object Dropper mode | Switch |
 | `spawn.objectcopy` | Spawn copy of nearest object | Button |
-| `obj.grab` | Pick the nearest object | Button |
-| `obj.hold` | Carry it where you look | Switch |
-| `obj.dist` | Distance (m) | Number |
-| `obj.height` | Height (m) | Number |
-| `obj.turn` | Turn (degrees) | Number |
-| `obj.tilt` | Tilt forward (degrees) | Number |
-| `obj.lean` | Tilt sideways (degrees) | Number |
-| `obj.ground` | Put it on the ground | Button |
-| `obj.freeze` | Freeze it in place | Switch |
-| `obj.solid` | Walk through it | Switch |
+| `obj.solid` | No collision | Switch |
 | `obj.alpha` | See-through (255 = solid) | Number |
-| `obj.copy` | Copy it | Button |
-| `obj.delete` | Delete it | Button |
-| `obj.drop` | Let go of it | Button |
-| `obj.loose` | Placed objects can fall and be pushed | Switch |
+| `obj.loose` | Physics | Switch |
 | `obj.clearmine` | Remove every object I placed | Button |
 
 ### World

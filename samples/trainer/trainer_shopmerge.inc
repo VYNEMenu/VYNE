@@ -299,6 +299,7 @@ static bool MechOpened() { return wardhook::mechMine.load(std::memory_order_rela
 struct MechKept { CatNode* n; CatNode own, full; };
 static std::vector<MechKept> g_mechKept;
 static bool g_mechFull = true;
+static bool g_mechStale = false;
 static void MechTreeSet(bool full) {
     if (full == g_mechFull) return;
     g_mechFull = full;
@@ -314,6 +315,7 @@ static void MechTreeSet(bool full) {
         std::atomic_thread_fence(std::memory_order_release);
         c->nk = to.nk, c->ck = to.ck, ++n;
     }
+    g_mechStale = n != static_cast<int>(g_mechKept.size());
     char b[120];
     std::snprintf(b, sizeof(b), "trainer: mechanic tabs: %s (%d of %zu lists)", full ? "VYNE's in" : "the game's own", n, g_mechKept.size());
     LogLine(b);

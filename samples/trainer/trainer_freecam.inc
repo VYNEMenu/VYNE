@@ -70,7 +70,6 @@ static void FcGuard() {
 std::uint64_t fcPadAt_ = 0, fcWheelAt_ = 0;
 int fcPadWas_ = 0;
 void FcSpeed(std::uint64_t now, bool menu) {
-    static constexpr float kStep[] = {1, 2, 3, 5, 8, 12, 15, 20, 30, 45, 60, 90, 120};
     static long rest = 0;
     const long turned = fcWheel_.exchange(0);
     if (menu || !mny::GameFocused()) { rest = 0, fcPadWas_ = 0; return; }
@@ -84,6 +83,10 @@ void FcSpeed(std::uint64_t now, bool menu) {
     if ((b & 0x0300u) || dpHeld_ || now < hkPadAt_ + 100 || now < fcWheelAt_ + 250) pad = 0;
     if (pad && (pad != fcPadWas_ || now >= fcPadAt_)) go += pad, fcPadAt_ = now + (pad != fcPadWas_ ? 400 : 120);
     fcPadWas_ = pad;
+    FcPace(go);
+}
+void FcPace(int go) {
+    static constexpr float kStep[] = {1, 2, 3, 5, 8, 12, 15, 20, 30, 45, 60, 90, 120};
     Feature* s = Find("leo.freespeed");
     if (!go || !s) return;
     for (; go > 0; --go) for (float k : kStep) if (k > s->f + 0.01f) { s->f = k; break; }
@@ -125,7 +128,7 @@ void FcLetGo(std::uint64_t now) {
 }
 void FcEnd() {
     if (!fc_.on && !fc_.asked) return;
-    if (Valid(oe_.held)) OePut();
+    OeLeave(), DropShut();
     if (Feature* oe = Find("obj.editor")) oe->on = false;
     FcListen(false);
     FcPart();
@@ -228,7 +231,8 @@ void FcTick(Ctx& c, Feature& f) {
         fc_.asked = now, FcSteady();
         if (FxOwner()) A::SET_CAM_ACTIVE(leoCam_, true), A::RENDER_SCRIPT_CAMS(true, false, 0, true, false, 0);
     }
-    const auto key = [](int k) { return mny::Key(k); };
+    const bool typed = DropTyping();
+    const auto key = [typed, oe = OeOn()](int k) { return oe ? !typed && OeKey(k) : mny::Key(k); };
     const bool menu = hkMenu_ && hkMenu_->IsOpen();
     const float dt = c.dt > 0.0f && c.dt < 0.2f ? c.dt : 0.016f;
     const float turn = FcVal("leo.freeturn", 1.0f), near = std::clamp(FcVal("leo.freefov", 50.0f) / 50.0f, 0.2f, 1.5f);
@@ -243,7 +247,7 @@ void FcTick(Ctx& c, Feature& f) {
     const long mx = live ? 0 : fcMx_.exchange(0), my = live ? 0 : fcMy_.exchange(0);
     if (live) {
     } else if (fcHeard_.load()) {
-        if (mny::GameFocused() && !menu) dz = -static_cast<float>(mx) * 0.0022f * near, dx = -static_cast<float>(my) * 0.0022f * near, fc_.counts += std::labs(mx) + std::labs(my);
+        if (mny::GameFocused() && !menu && (!OeOn() || oe_.look)) dz = -static_cast<float>(mx) * 0.0022f * near, dx = -static_cast<float>(my) * 0.0022f * near, fc_.counts += std::labs(mx) + std::labs(my);
     } else {
         dz = FcWrap(g.z - fc_.seen.z), dx = g.x - fc_.seen.x;
         if (!std::isfinite(dz) || !std::isfinite(dx)) dz = dx = 0.0f;
@@ -251,6 +255,12 @@ void FcTick(Ctx& c, Feature& f) {
     fc_.seen = g;
     FcButtons pad = FcPad(now, menu);
     const bool oeKeys = OeStep(now, menu, &pad, dt);
+    if (!fc_.on) return;
+    {
+        const bool esc = mny::Key(VK_ESCAPE), hit = esc && !fcEsc_; fcEsc_ = esc;
+        if (hit && !oeKeys && !menu) { fcEscAt_ = now + 500, f.on = false, FcEnd(); return; }
+    }
+    fcEscAt_ = now + 500;
     if (pad.leave) { f.on = false, FcEnd(); return; }
     float turnZ = 0.0f, turnX = 0.0f;
     {
@@ -271,14 +281,14 @@ void FcTick(Ctx& c, Feature& f) {
     if (key('R') || pad.flat) fc_.tilt = 0.0f;
     fc_.rot.y = fc_.tilt + FcVal("leo.freetilt", 0.0f) * 0.01745329f;
     const float fwd = std::clamp(noclipInput_ + (key('W') ? 1.0f : 0.0f) - (key('S') ? 1.0f : 0.0f), -1.0f, 1.0f), side = std::clamp((key('D') ? 1.0f : 0.0f) - (key('A') ? 1.0f : 0.0f) + flypad::lx.load(), -1.0f, 1.0f);
-    const float rise = (key(VK_SPACE) || (!menu && flypad::up.load()) ? 1.0f : 0.0f) - (key(VK_CONTROL) || (!menu && flypad::down.load()) ? 1.0f : 0.0f);
+    const float rise = (key(VK_SPACE) || (!menu && flypad::up.load()) ? 1.0f : 0.0f) - ((key(VK_CONTROL) && !OeHoldsCtrl()) || (!menu && flypad::down.load()) ? 1.0f : 0.0f);
     const float speed = FcVal("leo.freespeed", 15.0f) * (key(VK_SHIFT) || (!menu && flypad::fast.load()) ? 4.0f : key(VK_MENU) ? 0.2f : pad.pace);
     const float cp = std::cos(fc_.rot.x), sp = std::sin(fc_.rot.x), cy = std::cos(fc_.rot.z), sy = std::sin(fc_.rot.z);
     if (live) {
         std::lock_guard<std::mutex> l(wardhook::fcStep.mu);
         auto& s = wardhook::fcStep;
         s.go[0] = fwd * speed, s.go[1] = side * speed, s.go[2] = rise * speed, s.rollTo = fc_.rot.y, s.turn[0] = turnX * turn, s.turn[1] = turnZ * turn;
-        s.mouse = mny::GameFocused() && !menu ? 0.0022 * near * turn : 0.0;
+        s.mouse = mny::GameFocused() && !menu && (!OeOn() || oe_.look) ? 0.0022 * near * turn : 0.0;
     } else {
         const float far = speed * dt;
         fc_.pos = V(fc_.pos.x + (-sy * cp * fwd + cy * side) * far, fc_.pos.y + (cy * cp * fwd + sy * side) * far, fc_.pos.z + (sp * fwd + rise) * far);
@@ -326,9 +336,11 @@ void FcBlock(bool back = false) {
 bool phFocus_ = false;
 std::uint64_t phNext_ = 0, fcWalkEnd_ = 0, fcWalkAt_ = 0;
 int fcWalkTry_ = 0;
+std::uint64_t fcEscAt_ = 0; bool fcEsc_ = true;
 bool phWas_ = false;
 Vec3 fcWalkPos_{};
 void FcAfter(std::uint64_t now) {
+    if (now < fcEscAt_) for (const char* n : {"INPUT_FRONTEND_PAUSE", "INPUT_FRONTEND_PAUSE_ALTERNATE"}) A::DISABLE_CONTROL_ACTION(0, HashName32(n), false);
     const bool studio = StudioOn();
     if (phNext_ && ((!fcRest_ && !fcFreeEnd_ && !fc_.on) || now > phNext_)) phNext_ = 0, wardhook::studioOpen();
     if (phWas_ && !studio) fcWalkEnd_ = now + 20000, fcWalkTry_ = 0, fcWalkAt_ = 0;
@@ -349,7 +361,7 @@ void FcAfter(std::uint64_t now) {
     if (fcWalkTry_ == 2 && exists_("CLEAR_PED_TASKS_IMMEDIATELY")) A::CLEAR_PED_TASKS_IMMEDIATELY(ctx_.ped, false, true);
     FcBlock(true);
 }
-struct StudioIceState { bool key = false, hold = false, ran = false, ours = false; Ref held{}, who{}; std::uint64_t task = 0; int said = -1; } si_;
+struct StudioIceState { bool key = false, hold = false, ran = false, ours = false; Ref held{}, who{}; std::uint64_t task = 0; int said = -1, people = -1; } si_;
 bool StudioPause(bool stop, bool again) {
     static unsigned char* base = nullptr;
     static int ok = 0;
@@ -383,7 +395,8 @@ void StudioIce(std::uint64_t now) {
     if (key && !s.key && f) f->on = !f->on;
     s.key = key;
     if (!open) {
-        s.said = -1;
+        s.said = s.people = -1;
+        skyhook::liveUntil.store(0);
         if (s.ours && !StudioOn()) StudioPause(false, false);
         if (s.hold && !StudioOn()) {
             fcRestWho_ = s.held, fcRestPed_ = s.task ? s.who : Ref{}, fcRest_ = phFocus_ ? now + 500 : 1;
@@ -395,6 +408,11 @@ void StudioIce(std::uint64_t now) {
     if (const Feature* rain = Find("leo.studiorain"); !run && rain && rain->on) skyhook::rainUntil.store(now + 700);
     const bool did = StudioPause(!run, s.ran && !wardhook::phClose.load());
     s.ran = run;
+    skyhook::liveUntil.store(run && did ? now + 700 : 0);
+    if (skyhook::liveReady.load() && skyhook::peopleForStudio && !wardhook::phClose.load() && s.people != static_cast<int>(run)) {
+        if (run || s.people >= 0) skyhook::peopleForStudio(!run), Log(run ? "trainer: photo studio: people move as in normal play" : "trainer: photo studio: people as the studio has them");
+        s.people = run;
+    }
     if (s.said != static_cast<int>(run)) {
         s.said = run;
         Log(!did ? "trainer: photo studio: the game's time could not be changed" : run ? "trainer: photo studio: time runs" : "trainer: photo studio: time stands still");
@@ -421,6 +439,20 @@ void StudioIce(std::uint64_t now) {
         }
     for (const std::uint32_t k : wardhook::phShown.load() ? act : off) A::DISABLE_CONTROL_ACTION(0, k, false);
 }
+std::uint64_t spAt_ = 0, spNext_ = 0;
+int spWas_ = 0;
+void StudioPad(std::uint64_t now) {
+    const float dt = spAt_ && now - spAt_ < 200 ? static_cast<float>(now - spAt_) * 0.001f : 0.0f;
+    spAt_ = now;
+    const unsigned b = mny::ReadPad().buttons;
+    const bool on = StudioOn() && !wardhook::phShown.load() && !(hkMenu_ && hkMenu_->IsOpen()) && mny::GameFocused() && !(b & 0x0300u) && !dpHeld_ && now >= hkPadAt_ + 100;
+    if (!on) { spWas_ = 0; return; }
+    const auto held = [b](unsigned bit, int key) { return (b & bit) || mny::Key(key) ? 1 : 0; };
+    const int zoom = held(1u, VK_UP) - held(2u, VK_DOWN), pace = held(8u, VK_RIGHT) - held(4u, VK_LEFT);
+    if (zoom) wardhook::phZoom.store(std::clamp(wardhook::phZoom.load() * std::exp(-0.9f * dt * static_cast<float>(zoom)), 0.06f, 2.5f));
+    if (pace && (pace != spWas_ || now >= spNext_)) FcPace(pace), spNext_ = now + (pace != spWas_ ? 400 : 120);
+    spWas_ = pace;
+}
 std::uint64_t phFocusAt_ = 0;
 void StudioTick() {
     {
@@ -440,13 +472,14 @@ void StudioTick() {
             else if (phFocus_ && (!live || d2 < 45.0f * 45.0f)) A::CLEAR_FOCUS(), phFocus_ = false;
         }
     }
+    StudioPad(GetTickCount64());
     StudioIce(GetTickCount64());
     FcAfter(GetTickCount64());
     if (!StudioOn()) wardhook::phClose.store(false);
     if (const int s = wardhook::phSay.exchange(0)) WswSay(s == 1 ? "ARROWS AND ENTER = MENU, W A S D AND THE MOUSE = CAMERA. N = MOVE THE LIGHTS" : "LIGHTS: W A S D AND THE MOUSE MOVE THEM. N = BACK TO THE MENU AND THE CAMERA", 3500);
     const int r = wardhook::phDone.exchange(0);
     if (!r) return;
-    if (r == 1) WswSay("FREE CAMERA: W A S D AND THE MOUSE FLY, T = FREEZE OR RUN, H = MENU, N = LIGHTS", 5000);
+    if (r == 1) WswSay("FREE CAMERA: W A S D AND THE MOUSE FLY, D-PAD OR ARROWS = ZOOM AND SPEED, T = FREEZE OR RUN, H = MENU", 5000);
     else WswSay(r == -4 ? "FREE CAMERA: THE GAME DOES NOT ALLOW THE PHOTO STUDIO RIGHT NOW" : r == -1 ? "FREE CAMERA: THE STORY IS NOT READY YET, TRY AGAIN" : "FREE CAMERA: THE PHOTO STUDIO DID NOT OPEN (see shvi.log)", 4000);
 }
 static bool StudioOn() { const std::uint64_t seen = wardhook::phSeen.load(); return wardhook::phRun.load() && seen && GetTickCount64() - seen < 1000; }

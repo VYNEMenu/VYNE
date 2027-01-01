@@ -1,4 +1,4 @@
-# VYNE v1.0.7
+# VYNE v1.0.8
 
 <p align="center">
   <img src="docs/images/menu.png" alt="VYNE, the story mode toolkit: Main menu, Player, Vehicle, Weapons, Teleport, World and Weather" width="100%">
@@ -18,10 +18,11 @@ There is one download for everything: `VYNE-Release.zip` from [GitHub](https://g
 
 | You play on | Run this from the zip |
 |---|---|
-| **Larp**, **Vodka**, **LMB** (LarpMoreBetter 0.9.0) or **Warp** (0.1.5) on Windows | `INSTALL-VYNE.cmd` |
+| **Larp**, **Vodka**, **LMB** (LarpMoreBetter 0.9.0), **Warp** (0.1.5) or **cnf** (ee424ca) on Windows | `INSTALL-VYNE.cmd` |
 | **PengVIn** 0.3.2 or newer on Linux | `LINUX-ONLY.sh` |
+| **cnf** on Linux, not tried in the game yet | `LINUX-ONLY.sh` |
 
-These are the builds VYNE is tested on. The steps are in the [install guide](#install-guide).
+These are the builds VYNE is tested on, except where it says so. The steps are in the [install guide](#install-guide).
 
 ## Features
 
@@ -52,20 +53,24 @@ What changed in each version is in the [changelog](CHANGELOG.md).
 
 **Warp:** start the game with Warp once before you install. Then run the installer and paste the folder that has `Play.exe` in it. VYNE goes in Warp's mods folder, `%LOCALAPPDATA%\warp-hustler\program\mods`. In Warp, **Play with mods** has to be on (the **Mods** button on the Play page).
 
+**cnf:** the installer finds it and asks. If it does not, paste the folder that has `launch.cmd` in it. VYNE goes in `bin\vyne`, with one file next to `cnf.exe` (`XINPUT1_4.dll`) that starts it. The keyboard and mouse patch for cnf keeps working next to it; if you add that patch later, run the installer once more. A new cnf build comes in a new folder, so run the installer again for that one.
+
 **Updating:** close the game and run `INSTALL-VYNE.cmd` again. Your settings stay.
 
-**By hand:** install [VISE](https://github.com/letilav0/VISE) (it is in the `vise` folder of the zip; if you have it already, leave it), then copy what is in the zip's `plugins` folder into VISE's `plugins` folder. On LMB and Warp you don't need VISE: copy what is in `plugins` (`VYNE.asi` and the `VYNE` folder) into LMB's `mods` folder, or into Warp's `%LOCALAPPDATA%\warp-hustler\program\mods`. Nothing goes in the GTA 6 folder.
+**By hand:** install [VISE](https://github.com/letilav0/VISE) (it is in the `vise` folder of the zip; if you have it already, leave it), then copy what is in the zip's `plugins` folder into VISE's `plugins` folder. On LMB and Warp you don't need VISE: copy what is in `plugins` (`VYNE.asi` and the `VYNE` folder) into LMB's `mods` folder, or into Warp's `%LOCALAPPDATA%\warp-hustler\program\mods`. On cnf: copy `XINPUT1_4.dll` from the zip's `cnf` folder next to `cnf.exe`, make a folder `vyne` there and copy the `VYNE` folder from `plugins` into it. Nothing goes in the GTA 6 folder.
 
 **Remove it:** run `UNINSTALL-VYNE.cmd`.
 
 ### Linux
 
-VYNE also runs on Linux with [PengVIn](https://git.gtahub.st/pengvin-community/pengvin-community-mods) 0.3.2 or newer.
+VYNE also runs on Linux with [PengVIn](https://git.gtahub.st/pengvin-community/pengvin-community-mods) 0.3.2 or newer, and it can be installed for cnf.
 
 1. Download `VYNE-Release.zip` from [GitHub](https://github.com/VYNEMenu/VYNE/releases) or [GTAHub](https://git.gtahub.st/Anh/VYNE/releases), the same file as for Windows, and unzip everything.
 2. Close the game, open a terminal in the `VYNE-Release` folder and run `bash LINUX-ONLY.sh`.
-3. It lists the PengVIn mods folders it finds. Press Enter for the first, type a number, or paste another.
+3. It lists the PengVIn mods folders and the cnf folders it finds. Press Enter for the first, type a number, or paste another.
 4. Start the game, load story mode and press **F4**.
+
+**cnf on Linux:** start the game with `launch-vyne.sh`, which the script puts next to `launch.sh`. Without it, Proton uses its own `XINPUT1_4.dll` and VYNE does not start. `launch.sh` still starts the game without VYNE.
 
 Everything it installs is in the zip, so you don't need Rust or a compiler. Only on systems older than about Ubuntu 24.04 it has to build VYNE, and asks before it installs what is missing. Run the script of a newer release to update, or `bash LINUX-ONLY.sh --uninstall` to remove VYNE. Your settings and other mods stay.
 
@@ -114,11 +119,12 @@ Made by Anh. The Linux port is made by Joshuu. The menu keeping its place, and t
 VYNE has code or data from these projects:
 
 - **ScriptHook VI** by modpapi and contributors: the base VYNE runs on
-- **[Kerosene](https://kerosene.gg)** by ACDevkit and contributors: tornado and earthquake (Gamen0ut), bank vaults (Syarx)
+- **[Kerosene](https://kerosene.gg)** by ACDevkit and contributors: tornado and earthquake (Gamen0ut), bank vaults (Syarx), shop screens that open anywhere (D-E-N-U, Solilord)
 - **Menyoo DX12** by joeplenty
 - **VIper** by viper-community, **ExtendedShops** by iMex6K, **Z-ROX / Modmee** by KLVS and contributors
 - **gta6-mission-replay** by PhialsBasement
 - **[Route Arrows](https://github.com/SpysyWeeb/route-arrows)** by SpysyWeeb
+- **[gta6-bodycam](https://github.com/arefloid/gta6-bodycam)** by arefloid: how the bodycam moves
 - **rage.tools** by ragetools: lists of names
 - **Leonida**: the list of hidden maps
 - **[VISE](https://github.com/letilav0/VISE)** by letilav0: the mod loader in the Windows download

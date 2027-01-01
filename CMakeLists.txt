@@ -118,6 +118,9 @@ set_target_properties(trainer PROPERTIES OUTPUT_NAME VYNE-menu)
 add_library(vyne_start SHARED src/loader/darner/darner_loader.cpp)
 target_compile_definitions(vyne_start PRIVATE SHVI_START_ASI=1)
 set_target_properties(vyne_start PROPERTIES OUTPUT_NAME VYNE PREFIX "" SUFFIX ".asi")
+add_library(vyne_cnf SHARED src/loader/cnf/cnf_loader.cpp src/loader/cnf/xinput.def)
+target_link_libraries(vyne_cnf PRIVATE user32 shell32)
+set_target_properties(vyne_cnf PROPERTIES OUTPUT_NAME XINPUT1_4 PREFIX "" RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/cnf)
 
 include(cmake/engine.cmake)
 

@@ -13,7 +13,7 @@ void GunShopOpen() {
     if (gsStage_ && gsStage_ != 4) { GunShopSay("THE GUN SHOP IS ALREADY OPENING"); return; }
     if (!Valid(ctx_.ped) || ctx_.inVehicle) { GunShopSay("GUN SHOP: GET OUT OF THE VEHICLE FIRST"); return; }
     const bool ward = wardhook::unlockOn.load() >= 0 && GetTickCount() < wardhook::unlockUntil.load();
-    if (shopOpenKind_ >= 0 || wardhook::shopScreen.load() || wardhook::menuUp.load() || ward) {
+    if (shopOpenKind_ >= 0 || soStage_ || wardhook::shopScreen.load() || wardhook::menuUp.load() || ward) {
         GunShopSay(wardhook::menuUp.load() ? "GUN SHOP: CLOSE THE MECHANIC FIRST" : ward ? "GUN SHOP: CLOSE THE WARDROBE FIRST" : wardhook::shopScreen.load() ? "GUN SHOP: CLOSE THE HAIR OR TATTOO SCREEN FIRST" : "GUN SHOP: ANOTHER SHOP IS STILL OPENING");
         return;
     }

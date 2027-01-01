@@ -87,7 +87,7 @@ void CrackWall(const Vec3& from, const Vec3& dir, float reach, float heat) {
 void CrackTick(std::uint64_t now) {
     if (crk_.empty() && crkRun_.empty()) return;
     const Vec3 me = A::GET_ENTITY_COORDS(ctx_.ped, true);
-    std::erase_if(crk_, [&](const Crack& c) { return now > c.till || W8Len(W8Sub(c.at, me)) > 170.0f; });
+    std::erase_if(crk_, [&](const Crack& c) { return now > c.till || W8Len(W8Sub(c.at, me)) > 430.0f; });
     if (crk_.size() > 160) crk_.erase(crk_.begin(), crk_.begin() + static_cast<std::ptrdiff_t>(crk_.size() - 160));
     int most = 4;
     for (std::size_t i = crkRun_.size(); i-- > 0 && most > 0;) {
@@ -113,7 +113,6 @@ void WorldSend() {
     if (!fn && !own) return;
     const auto nothing = [&] { if (fn) fn(nullptr); else own(nullptr); };
     if (const bool eye = !fn && poEye_.stage > 0 && poEye_.eye > 0; eye != woHud_) woHud_ = eye, hudhide::want.store(eye || W8On("leo.hidehud"));
-    OeFrame();
     const std::uint64_t now = GetTickCount64();
     const bool hidden = StudioOn() || W8On("leo.hidehud");
     const float dt = std::clamp(ctx_.dt, 0.0f, 0.1f);
@@ -138,7 +137,7 @@ void WorldSend() {
     wlMarks_.clear();
     if (!crk_.empty()) {
         std::vector<std::pair<float, const Crack*>> by;
-        for (const Crack& c : crk_) if (now >= c.from) by.push_back({W8Len(W8Sub(c.at, cam)), &c});
+        for (const Crack& c : crk_) if (now >= c.from) by.push_back({W8Len(W8Sub(c.at, cam)) - (c.kind > 1 ? 1000.0f : 0.0f), &c});
         if (by.size() > 48) std::nth_element(by.begin(), by.begin() + 48, by.end(), [](const auto& a, const auto& b) { return a.first < b.first; }), by.resize(48);
         for (const auto& [far_, c] : by) {
             (void)far_;

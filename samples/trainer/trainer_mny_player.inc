@@ -8,7 +8,7 @@ inline bool ClipDictReady(unsigned dict) {
         return Fn<unsigned char(*)(unsigned)>(mny_rva::fn_is_clip_dict_loaded)(dict) != 0;
     } __except (1) { return false; }
 }
-inline bool PlayAnim(u64 ped, unsigned dict, unsigned clip, bool looped, bool upper, bool holdLast) {
+inline bool PlayAnim(u64 ped, unsigned dict, unsigned clip, bool looped, bool upper, bool holdLast, float phase = 0.0f, float rate = 1.0f, float blend = 8.0f) {
     alignas(16) shvi_entity_ref h{};
     if (!Base() || !Handle(ped, &h)) return false;
     alignas(16) unsigned char p[0x90] = {};
@@ -17,9 +17,10 @@ inline bool PlayAnim(u64 ped, unsigned dict, unsigned clip, bool looped, bool up
     const unsigned long long flags = (looped ? 1ull : 0ull) | (holdLast ? 2ull : 0ull), slot = upper ? 1ull : 0ull;
     std::memcpy(p + 0x08, &dict, 4);
     std::memcpy(p + 0x0C, &clip, 4);
-    std::memcpy(p + 0x14, &one, 4);
+    std::memcpy(p + 0x10, &phase, 4);
+    std::memcpy(p + 0x14, &rate, 4);
     std::memcpy(p + 0x18, &one, 4);
-    std::memcpy(p + 0x20, &eight, 4);
+    std::memcpy(p + 0x20, &blend, 4);
     std::memcpy(p + 0x24, &eight, 4);
     std::memcpy(p + 0x28, &dur, 4);
     std::memcpy(p + 0x38, &flags, 8);

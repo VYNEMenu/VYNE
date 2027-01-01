@@ -9,7 +9,7 @@
 namespace shvi::overlay {
 
 struct DrawItem {
-    enum class Kind : std::uint8_t { Rect, Text, RoundRect, Image } kind = Kind::Rect;
+    enum class Kind : std::uint8_t { Rect, Text, RoundRect, Image, Mesh } kind = Kind::Rect;
     float x = 0, y = 0, w = 0, h = 0;
     std::uint32_t rgba = 0;
     float scale = 0.35f;
@@ -20,9 +20,12 @@ struct DrawItem {
     float radius = 0, thickness = 0;
     int image = -1;
     float qx[4] = {}, qy[4] = {};
+    std::shared_ptr<const struct MeshItem> mesh;
 };
-
-inline constexpr int kImageSlots = 4;
+struct MeshCorner { float x, y; std::uint32_t rgba; };
+struct MeshLine { float x0, y0, x1, y1; std::uint32_t rgba; float thick; };
+struct MeshItem { std::vector<MeshCorner> tri; std::vector<MeshLine> line; };
+inline constexpr int kImageSlots = 6;
 struct ImageStore {
     std::mutex mu;
     std::vector<std::uint8_t> px[kImageSlots];
@@ -42,6 +45,7 @@ public:
     void AddRoundRect(float x, float y, float w, float h, std::uint32_t rgba, std::uint32_t rgba2, float radius, float thickness);
     void AddImage(int slot, const float* corners8, std::uint32_t rgba);
     void AddText(std::string_view text, float x, float y, float scale, std::uint32_t rgba, int align, int font = kFontRegular);
+    void AddMesh(const MeshCorner* tri, std::size_t corners, const MeshLine* line, std::size_t lines);
     void Publish();
     void Clear();
     std::shared_ptr<const Frame> Front() const;

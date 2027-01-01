@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
 #include <cstdint>
@@ -15,6 +16,7 @@
 #include <unordered_map>
 namespace pedmesh {
 namespace {
+unsigned long long Ms() { return static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
 using u64 = unsigned long long; using u32 = std::uint32_t; using u16 = std::uint16_t; using u8 = std::uint8_t;
 std::atomic<ReadFn> g_read{nullptr};
 bool Rd(void* d, u64 s, std::size_t n) { const ReadFn f = g_read.load(); return f && s > 0x10000 && s < 0x7FFFFFFFFFFFull && f(d, s, n); }
@@ -28,7 +30,7 @@ struct Mesh { std::vector<u32> bones; Level lv[3]; };
 struct Slot { u64 sign = 0; std::shared_ptr<const Mesh> mesh; bool busy = false; unsigned used = 0; int fails = 0; };
 std::mutex g_mu; std::condition_variable g_cv;
 std::unordered_map<u64, Slot> g_slots;
-struct Job { u64 at, sign; };
+struct Job { u64 at, sign; std::shared_ptr<const ObjMesh> pic{}; float turn = 0; int size = 0, kind = 0; std::shared_ptr<ObjMesh> skin{}; u64 until = 0; };
 std::deque<Job> g_jobs;
 bool g_run = false, g_quit = false;
 std::atomic<int> g_failed{0};
@@ -50,8 +52,8 @@ bool Drawable(u64 d) {
 }
 u64 SignOf(u64 d, const std::string& n) { u64 h = 1469598103934665603ull; for (char c : n) h = (h ^ static_cast<u8>(c)) * 1099511628211ull; return h ^ (Get<u64>(d + 80) * 31) ^ Get<u64>(d + 16); }
 
-struct Raw { std::vector<std::array<float, 3>> p; std::vector<std::array<u16, 8>> b; std::vector<std::array<u8, 8>> w; std::vector<u32> t; };
-bool Geometry(u64 g, const std::vector<u16>& map, Raw& out) {
+struct Raw { std::vector<std::array<float, 3>> p; std::vector<std::array<u16, 8>> b; std::vector<std::array<u8, 8>> w; std::vector<u32> t; std::vector<std::array<float, 2>> uv; };
+bool Geometry(u64 g, const std::vector<u16>& map, Raw& out, bool rigid = false) {
     const u64 vb = Get<u64>(g + 8); u8 f[320];
     if (!vb || !Rd(f, Get<u64>(vb + 64), sizeof(f))) return false;
     const u32 flags = At<u32>(f, 0x138), nv = flags >> 10;
@@ -74,11 +76,18 @@ bool Geometry(u64 g, const std::vector<u16>& map, Raw& out) {
             if (axes == 0) out.p.push_back({p[2], p[1], p[0]}); else if (axes == 1) out.p.push_back({p[1], p[2], p[0]}); else out.p.push_back({p[0], p[1], p[2]});
         }
     } else return false;
-    for (u32 i = base; i < out.p.size(); ++i) for (float c : out.p[i]) if (!(std::fabs(c) < 20.0f)) return false;
+    for (u32 i = base; i < out.p.size(); ++i) for (float c : out.p[i]) if (!(std::fabs(c) < (rigid ? 600.0f : 20.0f))) return false;
     out.b.resize(base + nv, {}), out.w.resize(base + nv, {});
+    if (rigid) {
+        out.uv.resize(base + nv, {0.0f, 0.0f}); std::vector<u8> e;
+        if (const Part q = part(3); q.size == 8 && q.enc == 0x10 && pull(q, 8, e)) for (u32 i = 0; i < nv; ++i) out.uv[base + i] = {At<float>(e.data(), i * 8), At<float>(e.data(), i * 8 + 4)};
+        else if (q.size == 4 && q.enc == 0x26 && pull(q, 4, e)) for (u32 i = 0; i < nv; ++i) out.uv[base + i] = {At<short>(e.data(), i * 4) / 8192.0f, At<short>(e.data(), i * 4 + 2) / 8192.0f};
+        for (u32 i = base; i < out.uv.size(); ++i) for (float& c : out.uv[i]) if (!(std::fabs(c) < 1e5f)) c = 0;
+    }
     const auto bone = [&](u32 n) { return n < map.size() ? map[n] : u16(0); };
-    std::vector<u8> a, c; bool skinned = false;
-    if (const Part q = part(20); q.size == 1 && q.enc == 62) {
+    std::vector<u8> a, c; bool skinned = rigid;
+    if (rigid) {
+    } else if (const Part q = part(20); q.size == 1 && q.enc == 62) {
         if (!pull(q, 1, a)) return false;
         for (u32 i = 0; i < nv; ++i) out.b[base + i][0] = bone(a[i]), out.w[base + i][0] = 255;
         skinned = true;
@@ -170,10 +179,212 @@ std::shared_ptr<const Mesh> Load(u64 d) {
     for (int i = 0; i < 3; ++i) Simplify(raw, cell[i], m->lv[i]);
     return m;
 }
+struct ObjSlot { u64 sign = 0; std::shared_ptr<const ObjMesh> mesh; bool busy = false, painted = false; int fails = 0; unsigned used = 0; };
+std::unordered_map<u64, ObjSlot> g_objs; unsigned g_objTick = 0;
+std::deque<std::pair<u64, std::vector<unsigned char>>> g_pics;
+bool ObjDrawable(u64 d) {
+    u8 h[176]; if (!Ptr(d) || !Rd(h, d, sizeof(h))) return false;
+    const float r = At<float>(h, 44);
+    if (!(r > 0.0005f && r < 900.0f)) return false;
+    bool lod = false; for (int o : {80, 88, 96, 104}) lod = lod || Ptr(At<u64>(h, o));
+    if (!lod) return false;
+    for (int i = 0; i < 3; ++i) { const float a = At<float>(h, 48 + i * 4), b = At<float>(h, 64 + i * 4); if (!(std::fabs(a) < 900 && std::fabs(b) < 900 && a <= b)) return false; }
+    return true;
+}
+void Weld(const std::vector<float>& p, const std::vector<u32>& t, const std::vector<u8>& tone, float cell, std::vector<float>& op, std::vector<u32>& ot, std::vector<u8>& otone, std::vector<u32>* src = nullptr) {
+    if (src) src->clear();
+    std::unordered_map<u64, u32> at; at.reserve(p.size() / 3); std::vector<u32> to(p.size() / 3); std::vector<float> sum, many;
+    op.clear(), ot.clear(), otone.clear();
+    for (std::size_t i = 0; i < to.size(); ++i) {
+        u64 k = 0; for (int c = 0; c < 3; ++c) k = k << 21 | (static_cast<u64>(static_cast<long long>(std::floor(p[i * 3 + c] / cell + 0.5f)) + 1000000) & 0x1FFFFF);
+        const auto [it, fresh] = at.emplace(k, static_cast<u32>(many.size())); if (fresh) sum.insert(sum.end(), 3, 0.0f), many.push_back(0);
+        to[i] = it->second; for (int c = 0; c < 3; ++c) sum[to[i] * 3ull + c] += p[i * 3 + c]; many[to[i]] += 1;
+    }
+    op.resize(sum.size()); for (std::size_t i = 0; i < many.size(); ++i) for (int c = 0; c < 3; ++c) op[i * 3 + c] = sum[i * 3 + c] / many[i];
+    for (std::size_t i = 0; i + 2 < t.size(); i += 3) { const u32 a = to[t[i]], b = to[t[i + 1]], c = to[t[i + 2]]; if (a != b && b != c && a != c) { ot.insert(ot.end(), {a, b, c}), otone.push_back(i / 3 < tone.size() ? tone[i / 3] : 0); if (src) src->push_back(static_cast<u32>(i / 3)); } }
+}
+void FaceNormal(const std::vector<float>& p, u32 a, u32 b, u32 c, float* n) {
+    const float *A = &p[a * 3ull], *B = &p[b * 3ull], *C = &p[c * 3ull], u[3] = {B[0] - A[0], B[1] - A[1], B[2] - A[2]}, v[3] = {C[0] - A[0], C[1] - A[1], C[2] - A[2]};
+    n[0] = u[1] * v[2] - u[2] * v[1], n[1] = u[2] * v[0] - u[0] * v[2], n[2] = u[0] * v[1] - u[1] * v[0];
+}
+u64 g_skinSlots = 0; SkinFn g_skin = nullptr;
+int MatOf(u64 d, int shader, ObjMesh& m, std::unordered_map<int, int>& known) {
+    if (!g_skin || shader < 0) return -1;
+    if (const auto it = known.find(shader); it != known.end()) return it->second;
+    int& r = known[shader]; r = -1;
+    const u64 group = Get<u64>(d + 16); if (!Ptr(group) || shader >= Get<u16>(group + 0x18) || m.mats.size() >= 64) return r;
+    const u64 sh = Get<u64>(Get<u64>(group + 0x10) + 8ull * shader); if (!Ptr(sh)) return r;
+    const u64 fx = Get<u64>(Get<u64>(sh)), names = Ptr(fx) ? Get<u64>(fx + 0x50) : 0, table = Get<u64>(sh + 0x10); if (!Ptr(names) || !Ptr(table)) return r;
+    const int count = Get<u8>(fx + 1); int slot = -1;
+    for (u32 want : {0xC8E8C282u, 0x346394EAu, 0xCE7B968Eu}) {
+        for (int i = 0; i < 48 && slot < 0; ++i) { u8 e[16]; if (!Rd(e, names + 16ull * i, 16)) break; if (At<u32>(e, 0) == want && At<u16>(e, 8) < count) slot = At<u16>(e, 8); }
+        if (slot >= 0) break;
+    }
+    if (slot < 0) return r;
+    ObjMesh::Mat k; k.tex = Get<u64>(table + 8ull * slot); if (!k.tex) return r;
+    const u32 pass = Get<u32>(sh + 0x3C) & 0xFF; k.cut = !(pass & 1) && (pass & 8), k.decal = !(pass & 1) && (pass & 4);
+    m.mats.push_back(std::move(k)); return r = static_cast<int>(m.mats.size()) - 1;
+}
+u64 SkinHandle(u64 v) {
+    u64 tex = v;
+    if (v >> 63) { const u16 at = Get<u16>((v & 0x7FFFFFFFFFFFFFFFull) + 6); const u64 all = at ? Get<u64>(g_skinSlots) : 0; tex = Ptr(all) ? Get<u64>(all + 16ull * at) : 0; }
+    return Ptr(tex) ? Get<u64>(tex + 0x18) : 0;
+}
+bool ObjSkins(ObjMesh& m) {
+    bool all = true;
+    for (auto& k : m.mats) {
+        if (k.state) continue;
+        const u64 h = SkinHandle(k.tex); if (!h) { all = false; continue; }
+        constexpr int S = ObjMesh::kSkin; std::vector<u8> px(static_cast<std::size_t>(S) * S * 4);
+        const unsigned r = g_skin(h, S, px.data());
+        if (!r) { all = false; continue; }
+        if (r != 1) { k.state = -1; continue; }
+        std::size_t from = 0;
+        for (int s = S; s > 1; s /= 2) {
+            const std::size_t to = px.size(); px.resize(to + static_cast<std::size_t>(s / 2) * (s / 2) * 4);
+            for (int y = 0; y < s / 2; ++y) for (int x = 0; x < s / 2; ++x) for (int c = 0; c < 4; ++c) { const std::size_t a = from + (static_cast<std::size_t>(y) * 2 * s + x * 2) * 4 + c; px[to + (static_cast<std::size_t>(y) * (s / 2) + x) * 4 + c] = static_cast<u8>((px[a] + px[a + 4] + px[a + s * 4ull] + px[a + s * 4ull + 4] + 2) / 4); }
+            from = to;
+        }
+        k.px = std::move(px), k.state = 1;
+    }
+    return all;
+}
+void Texel(const ObjMesh::Mat& k, int level, float u, float v, float* o) {
+    int s = ObjMesh::kSkin; std::size_t at = 0; for (int i = 0; i < level && s > 1; ++i) at += static_cast<std::size_t>(s) * s * 4, s /= 2;
+    u = (u - std::floor(u)) * s - 0.5f, v = (v - std::floor(v)) * s - 0.5f; const int x = static_cast<int>(std::floor(u)), y = static_cast<int>(std::floor(v)); const float fx = u - x, fy = v - y;
+    const auto px = [&](int a, int b) { return &k.px[at + (static_cast<std::size_t>((b + s) % s) * s + (a + s) % s) * 4]; }; const u8 *A = px(x, y), *B = px(x + 1, y), *C = px(x, y + 1), *D = px(x + 1, y + 1);
+    for (int c = 0; c < 4; ++c) o[c] = ((A[c] * (1 - fx) + B[c] * fx) * (1 - fy) + (C[c] * (1 - fx) + D[c] * fx) * fy) / 255.0f;
+}
+std::shared_ptr<ObjMesh> ObjLoad(u64 d) {
+    if (!ObjDrawable(d)) return nullptr;
+    for (int o : {80, 88, 96, 104}) {
+        const u64 lod = Get<u64>(d + o); if (!Ptr(lod)) continue;
+        Raw raw; std::vector<u8> tone; const u64 list = Get<u64>(lod); const int nm = Get<u16>(lod + 8);
+        if (nm < 1 || nm > 256) continue;
+        auto m = std::make_shared<ObjMesh>(); std::unordered_map<int, int> known; std::vector<short> mat;
+        for (int i = 0; i < nm; ++i) {
+            const u64 mo = Get<u64>(list + 8ull * i), gl = Get<u64>(mo + 8), which = Get<u64>(mo + 0x20); const int ng = Get<u16>(mo + 16);
+            if (!Ptr(mo) || ng < 1 || ng > 256) continue;
+            for (int k = 0; k < ng; ++k) {
+                const std::size_t np = raw.p.size(), nt = raw.t.size();
+                if (!Geometry(Get<u64>(gl + 8ull * k), {}, raw, true)) raw.p.resize(np), raw.b.resize(np), raw.w.resize(np), raw.uv.resize(np), raw.t.resize(nt);
+                mat.resize(raw.t.size() / 3, static_cast<short>(raw.t.size() > nt && Ptr(which & ~7ull) ? MatOf(d, Get<u16>(which + 2ull * k), *m, known) : -1));
+                tone.resize(raw.t.size() / 3, static_cast<u8>((i * 5 + k) % 6));
+                if (raw.p.size() > 600000) return nullptr;
+            }
+        }
+        if (raw.t.empty()) continue;
+        std::vector<float> p; p.reserve(raw.p.size() * 3);
+        for (int c = 0; c < 3; ++c) m->mn[c] = 1e9f, m->mx[c] = -1e9f;
+        for (u32 v : raw.t) for (int c = 0; c < 3; ++c) m->mn[c] = std::min(m->mn[c], raw.p[v][c]), m->mx[c] = std::max(m->mx[c], raw.p[v][c]);
+        for (const auto& v : raw.p) p.insert(p.end(), v.begin(), v.end());
+        const float big = std::max({m->mx[0] - m->mn[0], m->mx[1] - m->mn[1], m->mx[2] - m->mn[2], 0.001f});
+        float cell = big / 4000.0f;
+        std::vector<u32> src; do Weld(p, raw.t, tone, cell, m->p, m->t, m->tone, &src), cell *= 1.7f; while (m->t.size() > 70000 * 3 && cell < big);
+        if (m->t.empty()) continue;
+        if (!m->mats.empty()) {
+            m->mat.reserve(src.size()), m->uv.reserve(src.size() * 6);
+            for (u32 s : src) { m->mat.push_back(mat[s]); for (int k = 0; k < 3; ++k) { const auto& q = raw.uv[raw.t[s * 3ull + k]]; m->uv.push_back(q[0]), m->uv.push_back(q[1]); } }
+        }
+        m->n.assign(m->p.size(), 0.0f);
+        for (std::size_t i = 0; i + 2 < m->t.size(); i += 3) { float n[3]; FaceNormal(m->p, m->t[i], m->t[i + 1], m->t[i + 2], n); for (int k = 0; k < 3; ++k) for (int c = 0; c < 3; ++c) m->n[m->t[i + k] * 3ull + c] += n[c]; }
+        for (std::size_t i = 0; i + 2 < m->n.size(); i += 3) { const float l = std::sqrt(m->n[i] * m->n[i] + m->n[i + 1] * m->n[i + 1] + m->n[i + 2] * m->n[i + 2]); if (l > 1e-12f) for (int c = 0; c < 3; ++c) m->n[i + c] /= l; }
+        std::vector<u8> none; cell = big / 2000.0f;
+        do Weld(m->p, m->t, m->tone, cell, m->wp, m->wt, none), cell *= 1.5f; while (m->wt.size() > 4500 * 3 && cell < big);
+        double volume = 0; std::unordered_map<u64, std::size_t> at; std::size_t open = 0;
+        for (std::size_t i = 0; i + 2 < m->wt.size(); i += 3) {
+            float n[3]; FaceNormal(m->wp, m->wt[i], m->wt[i + 1], m->wt[i + 2], n);
+            const float *q = &m->wp[m->wt[i] * 3ull]; volume += (double(q[0]) - m->mn[0]) * n[0] + (double(q[1]) - m->mn[1]) * n[1] + (double(q[2]) - m->mn[2]) * n[2];
+            m->wn.insert(m->wn.end(), n, n + 3);
+            for (int k = 0; k < 3; ++k) {
+                const u32 a = m->wt[i + k], b = m->wt[i + (k + 1) % 3]; const u64 key = static_cast<u64>(std::min(a, b)) << 32 | std::max(a, b);
+                const auto [it, fresh] = at.emplace(key, m->we.size()); if (fresh) m->we.push_back({a, b, static_cast<int>(i / 3), -1}); else if (m->we[it->second].g < 0) m->we[it->second].g = static_cast<int>(i / 3);
+            }
+        }
+        for (const auto& e : m->we) open += e.g < 0;
+        m->closed = open * 12 < m->we.size() && volume != 0;
+        if (volume < 0) for (float& x : m->wn) x = -x;
+        return m;
+    }
+    return nullptr;
+}
+void ObjDraw(const ObjMesh& m, float turn, int size, std::vector<unsigned char>& out) {
+    const int S = size * 2; static std::vector<float> z, c; z.assign(static_cast<std::size_t>(S) * S, 1e30f), c.assign(static_cast<std::size_t>(S) * S * 3, -1.0f);
+    const float cy = std::cos(turn), sy = std::sin(turn), cp = std::cos(0.42f), sp = std::sin(0.42f);
+    const float mid[3] = {(m.mn[0] + m.mx[0]) * 0.5f, (m.mn[1] + m.mx[1]) * 0.5f, (m.mn[2] + m.mx[2]) * 0.5f};
+    float round = 0.0f, high = (m.mx[2] - m.mn[2]) * 0.5f;
+    for (std::size_t i = 0; i + 2 < m.p.size(); i += 3) { const float x = m.p[i] - mid[0], y = m.p[i + 1] - mid[1]; round = std::max(round, x * x + y * y); }
+    round = std::sqrt(round); const float scale = 0.47f * static_cast<float>(S) / std::max({round, high * cp + round * sp, 0.0001f});
+    struct P { float x, y, d, n[3]; }; static std::vector<P> v; v.resize(m.p.size() / 3);
+    for (std::size_t i = 0; i < v.size(); ++i) {
+        const float *q = &m.p[i * 3], *n = &m.n[i * 3], x = q[0] - mid[0], y = q[1] - mid[1], h = q[2] - mid[2], rx = x * cy - y * sy, ry = x * sy + y * cy;
+        v[i] = {static_cast<float>(S) * 0.5f + rx * scale, static_cast<float>(S) * 0.5f - (h * cp + ry * sp) * scale, ry * cp - h * sp, {n[0] * cy - n[1] * sy, n[0] * sy + n[1] * cy, n[2]}};
+    }
+    for (std::size_t i = 0; i + 2 < m.t.size(); i += 3) {
+        const P &A = v[m.t[i]], &B = v[m.t[i + 1]], &C = v[m.t[i + 2]];
+        const float area = (B.x - A.x) * (C.y - A.y) - (B.y - A.y) * (C.x - A.x); if (std::fabs(area) < 1e-6f) continue;
+        float f[3]; FaceNormal(m.p, m.t[i], m.t[i + 1], m.t[i + 2], f); const float l = std::sqrt(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]); if (l < 1e-14f) continue;
+        const float fn[3] = {(f[0] * cy - f[1] * sy) / l, (f[0] * sy + f[1] * cy) / l, f[2] / l};
+        float light[3]; const std::size_t T = i / 3; const ObjMesh::Mat* skin = T < m.mat.size() && m.mat[T] >= 0 && m.mats[m.mat[T]].state == 1 ? &m.mats[m.mat[T]] : nullptr;
+        const float* uv = skin ? &m.uv[T * 6] : nullptr; int level = 0;
+        if (skin) { const float ua = std::fabs((uv[2] - uv[0]) * (uv[5] - uv[1]) - (uv[3] - uv[1]) * (uv[4] - uv[0])) * ObjMesh::kSkin * ObjMesh::kSkin; level = std::clamp(static_cast<int>(0.5f * std::log2(std::max(ua, 1e-6f) / std::fabs(area)) + 0.5f), 0, 7); }
+        for (int k = 0; k < 3; ++k) {
+            const P& q = v[m.t[i + k]]; float n[3]; const bool soft = q.n[0] * fn[0] + q.n[1] * fn[1] + q.n[2] * fn[2] > 0.72f;
+            for (int a = 0; a < 3; ++a) n[a] = soft ? q.n[a] : fn[a];
+            if (n[1] * cp - n[2] * sp > 0) for (float& a : n) a = -a;
+            const float key = std::max(0.0f, n[0] * -0.46f + n[1] * -0.55f + n[2] * 0.70f), fill = std::max(0.0f, n[0] * 0.75f + n[1] * -0.60f + n[2] * 0.20f);
+            light[k] = (0.20f + 0.14f * (n[2] * 0.5f + 0.5f) + 0.62f * key + 0.16f * fill + 0.20f * std::pow(key, 18.0f)) * (skin ? 1.12f : 1.0f - 0.055f * static_cast<float>(m.tone[i / 3]));
+        }
+        const int x0 = std::max(0, static_cast<int>(std::floor(std::min({A.x, B.x, C.x})))), x1 = std::min(S - 1, static_cast<int>(std::ceil(std::max({A.x, B.x, C.x})))), y0 = std::max(0, static_cast<int>(std::floor(std::min({A.y, B.y, C.y})))), y1 = std::min(S - 1, static_cast<int>(std::ceil(std::max({A.y, B.y, C.y}))));
+        for (int y = y0; y <= y1; ++y) for (int x = x0; x <= x1; ++x) {
+            const float px = static_cast<float>(x) + 0.5f, py = static_cast<float>(y) + 0.5f;
+            const float b = ((px - A.x) * (C.y - A.y) - (py - A.y) * (C.x - A.x)) / area, g = ((B.x - A.x) * (py - A.y) - (B.y - A.y) * (px - A.x)) / area, a = 1.0f - b - g;
+            if (a < -0.0005f || b < -0.0005f || g < -0.0005f) continue;
+            const float d = a * A.d + b * B.d + g * C.d - (skin && skin->decal ? 0.004f * round : 0.0f); const std::size_t at = static_cast<std::size_t>(y) * S + x;
+            if (!(d < z[at])) continue;
+            float k[4] = {246 / 255.0f, 240 / 255.0f, 232 / 255.0f, 1.0f};
+            if (skin) { Texel(*skin, level, a * uv[0] + b * uv[2] + g * uv[4], a * uv[1] + b * uv[3] + g * uv[5], k); if ((skin->cut || skin->decal) && k[3] < 0.4f) continue; }
+            const float li = a * light[0] + b * light[1] + g * light[2]; z[at] = d; for (int q = 0; q < 3; ++q) c[at * 3 + q] = std::min(1.0f, k[q] * li);
+        }
+    }
+    out.assign(static_cast<std::size_t>(size) * size * 4, 0);
+    for (int y = 0; y < size; ++y) for (int x = 0; x < size; ++x) {
+        float s[3] = {}; int n = 0;
+        for (int k = 0; k < 4; ++k) { const float* q = &c[(static_cast<std::size_t>(y * 2 + (k >> 1)) * S + x * 2 + (k & 1)) * 3]; if (q[0] >= 0) s[0] += q[0], s[1] += q[1], s[2] += q[2], ++n; }
+        if (!n) continue;
+        unsigned char* o = &out[(static_cast<std::size_t>(y) * size + x) * 4]; for (int q = 0; q < 3; ++q) o[q] = static_cast<u8>(255.0f * std::min(1.0f, s[q] / static_cast<float>(n)));
+        o[3] = static_cast<u8>(n * 255 / 4);
+    }
+}
 void Work() {
     for (;;) {
         Job j;
         { std::unique_lock<std::mutex> l(g_mu); g_cv.wait(l, [] { return g_quit || !g_jobs.empty(); }); if (g_quit) { g_run = false; g_cv.notify_all(); return; } j = g_jobs.front(); g_jobs.pop_front(); }
+        if (j.kind == 2) {
+            std::vector<unsigned char> px;
+            try { ObjDraw(*j.pic, j.turn, j.size, px); } catch (...) { px.clear(); }
+            std::lock_guard<std::mutex> l(g_mu); g_pics.emplace_back(j.at, std::move(px)); if (g_pics.size() > 200) g_pics.pop_front();
+            continue;
+        }
+        if (j.kind == 3) {
+            bool all = false; try { all = ObjSkins(*j.skin); } catch (...) { all = true; }
+            if (!all && Ms() < j.until && Get<u64>(j.at + 80) == j.sign) {
+                bool alone; { std::lock_guard<std::mutex> l(g_mu); g_jobs.push_back(j); alone = std::all_of(g_jobs.begin(), g_jobs.end(), [](const Job& q) { return q.kind == 3; }); }
+                if (alone) std::this_thread::sleep_for(std::chrono::milliseconds(8));
+                continue;
+            }
+            std::lock_guard<std::mutex> l(g_mu);
+            if (const auto it = g_objs.find(j.at); it != g_objs.end() && it->second.sign == j.sign) it->second.mesh = j.skin, it->second.painted = true, it->second.busy = false;
+            continue;
+        }
+        if (j.kind == 1) {
+            std::shared_ptr<ObjMesh> o;
+            try { o = ObjLoad(j.at); } catch (...) {}
+            if (o && Get<u64>(j.at + 80) != j.sign) o.reset();
+            std::lock_guard<std::mutex> l(g_mu);
+            if (const auto it = g_objs.find(j.at); it != g_objs.end() && it->second.sign == j.sign) { it->second.busy = false, it->second.mesh = o, it->second.painted = !o || o->mats.empty(); if (!o) ++it->second.fails; else if (!o->mats.empty()) it->second.busy = true, g_jobs.push_back(Job{j.at, j.sign, nullptr, 0, 0, 3, std::make_shared<ObjMesh>(*o), Ms() + 1500}); }
+            continue;
+        }
         std::shared_ptr<const Mesh> m;
         try { m = Load(j.at); } catch (...) {}
         if (m && SignOf(j.at, NameOf(j.at)) != j.sign) m.reset();
@@ -462,6 +673,33 @@ void Limb(const View& v, const float a[3], const float b[3], float thick) {
         const float s = 0.62832f * static_cast<float>(k), t = s + 0.62832f, e[2] = {q[i][0] + std::cos(s) * R[i] * kWide, q[i][1] + std::sin(s) * R[i]}, f[2] = {q[i][0] + std::cos(t) * R[i] * kWide, q[i][1] + std::sin(t) * R[i]};
         Tri(q[i], e, f);
     }
+}
+static void Running() { if (!g_run) { g_quit = false; g_run = true; std::thread(Work).detach(); } }
+bool ObjShows(u64 d) { return ObjDrawable(d); }
+void SetSkins(u64 slots, SkinFn fn) { g_skinSlots = slots, g_skin = fn; }
+int ObjAsk(u64 d, std::shared_ptr<const ObjMesh>& out, bool painted) {
+    if (!ObjDrawable(d)) return 0;
+    const u64 sign = Get<u64>(d + 80);
+    std::lock_guard<std::mutex> l(g_mu);
+    Running(), ++g_objTick;
+    if (g_objs.size() > 60) std::erase_if(g_objs, [](const auto& s) { return !s.second.busy && g_objTick - s.second.used > 400; });
+    ObjSlot& s = g_objs[d];
+    if (s.sign != sign) s = ObjSlot{}, s.sign = sign;
+    s.used = g_objTick;
+    if (s.mesh && (s.painted || !painted)) { out = s.mesh; return 1; }
+    if (s.mesh) return 0;
+    if (s.fails >= 3) { s.fails = 0; return -1; }
+    if (!s.busy) s.busy = true, g_jobs.push_back(Job{d, sign, nullptr, 0, 0, 1}), g_cv.notify_one();
+    return 0;
+}
+void ObjPicture(u64 key, std::shared_ptr<const ObjMesh> m, float turn, int size) {
+    if (!m || size < 16 || size > 1024) return;
+    std::lock_guard<std::mutex> l(g_mu); Running();
+    g_jobs.push_back(Job{key, 0, std::move(m), turn, size, 2}), g_cv.notify_one();
+}
+bool ObjPictureTake(u64& key, std::vector<unsigned char>& px) {
+    std::lock_guard<std::mutex> l(g_mu); if (g_pics.empty()) return false;
+    key = g_pics.front().first, px = std::move(g_pics.front().second), g_pics.pop_front(); return true;
 }
 void Stop() { std::unique_lock<std::mutex> l(g_mu); g_quit = true; g_cv.notify_all(); g_cv.wait(l, [] { return !g_run; }); }
 Stats Now() { std::lock_guard<std::mutex> l(g_mu); int m = 0; for (const auto& s : g_slots) m += s.second.mesh != nullptr; return {m, static_cast<int>(g_jobs.size()), g_failed.load()}; }

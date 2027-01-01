@@ -66,7 +66,7 @@ void W8GoneTick(std::uint64_t now) {
         }
         if (now < g.next || !FxOwner()) continue;
         g.next = now + 300, ++g.tries;
-        A::SET_ENTITY_AS_MISSION_ENTITY(g.r, true, true);
+        TakeIt(g.r, true, true);
         alignas(16) Ref v = g.r;
         if (g.kind) A::DETACH_ENTITY(g.r, true, false), A::DELETE_OBJECT(shvi_p2u(&v)); else A::DELETE_PED(shvi_p2u(&v));
     }
@@ -484,7 +484,7 @@ void QuakeTick(std::uint64_t now) {
     }
 }
 static constexpr float kObHit = 1.4f;
-Vec3 obAt_{}, obN_{}; std::uint64_t obFrom_ = 0; bool obHit_ = false;
+Vec3 obAt_{}, obN_{}, obDir_{}; std::uint64_t obFrom_ = 0; bool obHit_ = false;
 float ObSince(std::uint64_t now) const { return obFrom_ ? static_cast<float>(now - obFrom_) / 1000.0f : -1.0f; }
 void OrbitalStrike() {
     const Vec3 cam = A::GET_GAMEPLAY_CAM_COORD(), d = AimDir();
@@ -493,8 +493,43 @@ void OrbitalStrike() {
     if (!W8Surface(cam, d, &at, &n)) { WswSay("ORBITAL STRIKE: AIM AT SOMETHING CLOSER", 2500); return; }
     if (W8Len(W8Sub(at, A::GET_ENTITY_COORDS(ctx_.ped, true))) < 9.0f) { WswSay("ORBITAL STRIKE: THAT IS TOO CLOSE TO YOU", 2500); return; }
     WorldNeeds();
-    obAt_ = at, obN_ = n, obFrom_ = GetTickCount64(), obHit_ = false;
+    obAt_ = at, obN_ = n, obDir_ = d, obFrom_ = GetTickCount64(), obHit_ = false;
     for (int i = 0; i < 5; ++i) { const float a = W8Rand(0, 6.28f); W8Shoot(kFxCore, "mtl_debris_gravel_heavy", V(at.x + std::cos(a) * 2.5f, at.y + std::sin(a) * 2.5f, at.z + 0.2f), 1.5f, 250 + 220ull * i); }
+}
+bool ObGround(const Vec3& p, float above, Vec3* at, Vec3* n) {
+    if (W8Floor(p, above, at, n) && at->z < p.z + above + 0.1f && at->z > p.z - 90.0f) {
+        Vec3 q[4], o{}; bool all = true;
+        static constexpr float kX[4] = {4, 0, -4, 0}, kY[4] = {0, 4, 0, -4};
+        for (int k = 0; k < 4 && all; ++k) all = W8Floor(V(at->x + kX[k], at->y + kY[k], at->z), 1.8f, &q[k], &o) && std::fabs(q[k].z - at->z) < 1.8f;
+        if (all) {
+            const Vec3 up = W8Norm(W8Cross(W8Sub(q[0], q[2]), W8Sub(q[1], q[3])), *n);
+            if (up.z > 0.75f) *n = up;
+        }
+        return true;
+    }
+    aimQuiet_ = true;
+    const bool ok = AimHit(V(p.x, p.y, p.z + above), V(0, 0, -1), at);
+    aimQuiet_ = false;
+    *n = V(0, 0, 1);
+    return ok && at->z > p.z - 90.0f;
+}
+void ObCracks(std::uint64_t now) {
+    const Vec3 d = W8Norm(V(obDir_.x, obDir_.y, 0), V(1, 0, 0));
+    Vec3 at{}, n{};
+    bool ground = ObGround(obAt_, 1.5f, &at, &n);
+    const bool high = ground && at.z < obAt_.z - 3.0f;
+    if (!ground || high) {
+        Vec3 a2{}, n2{};
+        if (ObGround(V(obAt_.x - d.x * 1.5f, obAt_.y - d.y * 1.5f, obAt_.z), 1.5f, &a2, &n2)) at = a2, n = n2, ground = true;
+    }
+    const bool wall = std::fabs(obN_.z) < 0.5f && ground && at.z < obAt_.z - 3.0f;
+    if (!ground) at = obAt_, n = V(0, 0, 1);
+    if (wall) crk_.push_back({obAt_, obN_, W8Norm(W8Cross(obN_, V(0.0f, 0.0f, 1.0f)), V(1, 0, 0)), 5.0f, 0.6f, 1.0f, 2, 0, now, now + 100000, 0.22f});
+    crk_.push_back({at, n, W8Norm(W8Sub(V(1, 0, 0), Mul(n, n.x)), V(1, 0, 0)), 9.0f, 1.2f, 1.0f, 2 + (std::rand() & 1), 0, now, now + 100000, 0.22f});
+    if (crkRun_.size() > 6) crkRun_.resize(6);
+    for (int k = 0; k < 6; ++k) { const float a = k * 1.047f + W8Rand(-0.3f, 0.3f); CrackRun(V(at.x + std::cos(a) * 6.5f, at.y + std::sin(a) * 6.5f, at.z), V(std::cos(a), std::sin(a), 0), 3 + std::rand() % 3, W8Rand(2.4f, 3.3f), 0.7f, 0.6f, 150); }
+    for (int k = 0; k < 6; ++k) { const float a = k * 1.047f + 0.5f; CrackWall(V(at.x, at.y, at.z + 1.4f), V(std::cos(a), std::sin(a), 0), 26.0f, 0.5f); }
+    char b[190]; std::snprintf(b, sizeof(b), "trainer: orbital strike: %.0f m away, hit at height %.1f, cracks at %.1f (%s%s), up %.2f, %d marks", W8Len(W8Sub(obAt_, A::GET_ENTITY_COORDS(ctx_.ped, true))), obAt_.z, at.z, ground ? "ground found" : "NO ground found", wall ? ", wall too" : "", n.z, static_cast<int>(crk_.size())); Log(b);
 }
 void OrbitalTick(std::uint64_t now) {
     if (!obFrom_) return;
@@ -515,11 +550,7 @@ void OrbitalTick(std::uint64_t now) {
     }
     if (shvi::native_exists("FORCE_LIGHTNING_FLASH")) A::FORCE_LIGHTNING_FLASH();
     A::SHAKE_GAMEPLAY_CAM(static_cast<std::int32_t>(vicat::Joaat("JOLT_SHAKE")), std::clamp(60.0f / std::max(12.0f, W8Len(W8Sub(at, me))), 0.4f, 3.0f));
-    if (obN_.z > 0.75f) {
-        crk_.push_back({at, obN_, W8Norm(W8Sub(V(1, 0, 0), Mul(obN_, obN_.x)), V(1, 0, 0)), 9.0f, 1.2f, 1.0f, 2 + (std::rand() & 1), 0, now, now + 100000, 0.22f});
-        for (int k = 0; k < 6; ++k) { const float a = k * 1.047f + W8Rand(-0.3f, 0.3f); CrackRun(V(at.x + std::cos(a) * 6.5f, at.y + std::sin(a) * 6.5f, at.z), V(std::cos(a), std::sin(a), 0), 3 + std::rand() % 3, W8Rand(2.4f, 3.3f), 0.7f, 0.6f, 150); }
-        for (int k = 0; k < 6; ++k) { const float a = k * 1.047f + 0.5f; CrackWall(V(at.x, at.y, at.z + 1.4f), V(std::cos(a), std::sin(a), 0), 26.0f, 0.5f); }
-    } else crk_.push_back({at, obN_, W8Norm(W8Cross(obN_, V(0.0f, 0.0f, 1.0f)), V(1, 0, 0)), 5.0f, 0.6f, 1.0f, 2, 0, now, now + 100000, 0.22f});
+    ObCracks(now);
     for (const Ref& p : Nearby(ctx_, SHVI_ENTITY_PED, 120.0f, true, 120)) {
         const Vec3 q = W8Sub(A::GET_ENTITY_COORDS(p, true), at); const float far_ = W8Len(q);
         if (far_ > 26.0f || W8Mine(p)) continue;

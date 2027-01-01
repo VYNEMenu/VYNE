@@ -1389,6 +1389,7 @@ private:
     void LoadNativeTable(const HostInfo& host, const pe::Module& exe) {
         engine_.Bind<void(float, float, float, float, std::uint32_t)>(EngineHash("UI_DRAW_RECT"), &gta6::UiDrawRect);
         engine_.Bind<void(std::int32_t, std::int32_t, std::int32_t, std::uint64_t)>(EngineHash("UI_IMAGE_SET"), &gta6::UiImageSet);
+        engine_.Bind<void(std::uint64_t, std::int32_t, std::uint64_t, std::int32_t)>(EngineHash("UI_DRAW_MESH"), &gta6::UiDrawMesh);
         engine_.Bind<void(std::int32_t, float, float, float, float, float, float, float, float, std::uint32_t)>(EngineHash("UI_DRAW_IMAGE"), &gta6::UiDrawImage);
         engine_.Bind<void(float, float, float, float, std::uint32_t, std::uint32_t, float, float)>(EngineHash("UI_DRAW_RRECT"),
                                                                                                  &gta6::UiDrawRRect);

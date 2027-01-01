@@ -2,7 +2,7 @@
 
 <p align="center"><img src="images/misc.png" alt="The Misc page in VYNE" width="380"></p>
 
-**On this page:** [Save & Load](#save--load) · [Powers](#powers) · [Free camera](#free-camera) · [Overlay](#overlay) · [ESP and crosshair](#esp-and-crosshair) · [Screen and sound](#screen-and-sound) · [Shader debug](#shader-debug) · [Logging](#logging) · [Addons](#addons)
+**On this page:** [Save & Load](#save--load) · [Powers](#powers) · [Free camera](#free-camera) · [Bodycam](#bodycam) · [Overlay](#overlay) · [ESP and crosshair](#esp-and-crosshair) · [Screen and sound](#screen-and-sound) · [Shader debug](#shader-debug) · [Logging](#logging) · [Addons](#addons)
 
 ## Save & Load
 
@@ -21,11 +21,11 @@
 
 ## Free camera
 
-- **Free camera**: the game's own Photo Studio, with no limit on how far you can go. **H** shows or hides its menu, **N** switches between its menu and the camera, **T** freezes or runs time
+- **Free camera**: the game's own Photo Studio, with no limit on how far you can go. **H** shows or hides its menu, **N** switches between its menu and the camera, **T** freezes or runs time. With its menu hidden, D-pad up / down changes the field of view and left / right the camera speed
 - **Freeze time in the Photo Studio**: off = the world keeps running
 - **Rain keeps falling while time is frozen**
 - **Freecam2**: a free camera while the game keeps running
-- **Place and edit objects**: see [Place objects](spawn.md#place-objects)
+- **Object Dropper mode**: see [Place objects](spawn.md#place-objects)
 - **Freeze time in Freecam2**
 - **Hide the HUD**
 - **Hide my character in Freecam2**
@@ -45,6 +45,15 @@
 | Freeze time | T | X |
 | Hide the HUD | H | Y |
 | Leave | Switch it off in the menu | B |
+
+## Bodycam
+
+- **Bodycam**: the view and the weapon move as with a body camera. No logo, no fisheye, no lens effects. Quick command: `bodycam`
+- **First person with it**
+- **Always aim down sight**: holding right click looks through the sights
+- **Movement of the view**: 0 to 2
+- **Movement of the weapon**: 0 to 2
+- **Movement in vehicles**: 0 to 2
 
 ## Overlay
 

@@ -70,8 +70,8 @@
 
 - **Wardrobe**
 - **Unlocked All Wardrobe**
-- **Hair & makeup**: the game's own screen, opens where you are
-- **Tattoos**: the game's own screen, opens where you are
+- **Hair & makeup**: the game's own screen, opens where you are, also in a vehicle
+- **Tattoos**: the game's own screen, opens where you are, also in a vehicle
 - **Keep my mask on everywhere**
 - **Mask on / off**
 - **Take nails off**
@@ -218,6 +218,48 @@ The game's own items, such as propane tanks, briefcases, bags and snacks, put in
 | Supplies & Salvage | Propane, car batteries, paint, fuel and stash bags. They go into the vehicle |
 | Hidden & Unused | In the game's files without a name of their own. They may do nothing |
 | Ammo & Throwables | Ammo packs for every kind of gun, grenades, molotovs and things to throw |
+
+### Tools you can use
+
+Take a tool, then click or hold click (R2 on a controller) to use it. It stays in your hand until you take it away with **Remove Current Item**.
+
+| Tool | What it does |
+|---|---|
+| Leaf blower | Blows things and people away |
+| Litter picker | Picks up the litter in front of you |
+| Trash bag | Throws the bag |
+| Broom | Sweeps small things away |
+| Push broom | Sweeps small things away |
+| Mop | Cleans blood and marks off the ground |
+| Rake | Rakes small things away |
+| Hoe | Hits what is in front of you |
+| Hammer | Hits what is in front of you |
+| Sledgehammer | Hits hard. It moves cars too |
+| Jackhammer | Breaks the ground open |
+| Weed wacker | Grass flies, and it hurts people |
+| Hedge trimmer | Leaves fly, and it hurts people |
+| Hedge clippers | Leaves fly, and it hurts people |
+| Drill | Hurts people and bursts tyres |
+| Angle grinder | Sparks fly. Hurts people and bursts tyres |
+| Welding torch | Hold it on a car for 4 seconds to repair it |
+| Garden hose | Puts out fires, washes cars and the ground |
+| Pressure washer | Washes cars and the ground, and pushes people over |
+| Watering can | Puts out small fires and washes the ground |
+| Spray bottle | Squirts. It cleans the car in front of you |
+| Window squeegee | Wipes the car in front of you clean |
+| Dustpan | Picks up the litter in front of you |
+| Traffic paddle | Stops the traffic in front of you |
+| Fishing rod | Face the water and wait for a catch. It goes into your last vehicle |
+| Dumbbell | Train for 20 seconds and your strength is full |
+| Clipboard | Tells you about the car or person in front of you |
+| Notebook | Writes this place into your Saved Locations |
+| Tablet | Hacks the car in front of you: it stops and its alarm goes off |
+| Map | Takes you to your waypoint |
+| Camera | Opens the Photo Studio |
+
+### Everything you can hold
+
+All things you can hold, sorted by kind. Click uses it, right click and click throws it.
 
 ## Wanted level
 

@@ -1,16 +1,22 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Installs or updates VYNE on Linux, for PengVIn. Windows players use INSTALL-VYNE.cmd instead.
+# Installs or updates VYNE on Linux, for PengVIn or cnf. Windows players use INSTALL-VYNE.cmd instead.
 #
 #   bash LINUX-ONLY.sh                     install or update
-#   bash LINUX-ONLY.sh /path/to/mods       the same, into this mods folder
+#   bash LINUX-ONLY.sh /path/to/mods       the same, into this PengVIn mods folder
+#   bash LINUX-ONLY.sh /path/to/cnf        the same, for cnf (the folder with launch.sh in it)
 #   bash LINUX-ONLY.sh --uninstall         remove VYNE, keep its settings
-#   bash LINUX-ONLY.sh --build             build it here instead of using the ready-made one
+#   bash LINUX-ONLY.sh --build             PengVIn: build it here instead of using the ready-made one
 #
 # What goes where, inside PengVIn's mods folder:
 #   vyne/                  the mod
 #   .pengvin/state.toml    one line that switches VYNE on
 # Other mods, and VYNE's settings in .pengvin/data/vyne/, are left alone.
+#
+# What goes where, inside cnf's folder (cnf runs the Windows files through Proton):
+#   bin/XINPUT1_4.dll      starts VYNE with the game
+#   bin/vyne/VYNE/         the menu and its settings
+#   launch-vyne.sh         starts the game with VYNE; launch.sh stays as it is and starts it without
 set -euo pipefail
 
 site=https://git.gtahub.st/Anh/VYNE
@@ -56,14 +62,44 @@ folders() {
   } | awk '!seen[$0]++'
 }
 
-choose() {
-  local list=() i reply
-  mapfile -t list < <(folders)
-  printf '\nPengVIn mods folders found:\n' >&2
-  for i in "${!list[@]}"; do
-    printf '  %d) %s%s\n' $((i + 1)) "${list[i]}" "$([[ -d ${list[i]} ]] || echo '  (not made yet)')" >&2
+# cnf's folder (the one with launch.sh and bin/cnf.exe) for a path in or around it.
+cnf_of() {
+  local d
+  for d in "$1" "$1"/*/ "${1%/*}"; do
+    d=${d%/}
+    if [[ -n $d && -f $d/bin/cnf.exe && -f $d/launch.sh ]]; then printf '%s' "$d"; return 0; fi
   done
-  reply=$(ask "Press Enter for 1, type a number, or paste another mods folder: ")
+  return 1
+}
+
+cnf_folders() {
+  local top hit here=$PWD
+  [[ ! -f ${BASH_SOURCE[0]:-} ]] || here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+  {
+    for top in "$here" "$HOME" /mnt/* "/run/media/${USER:-$(id -un)}"/*; do
+      [[ -d $top ]] || continue
+      timeout 6 find "$top" -maxdepth 5 \( -name .cache -o -name .local -o -name node_modules -o -name proc \) -prune -o -path '*/bin/cnf.exe' -type f -print 2>/dev/null &
+    done
+    wait
+  } | while IFS= read -r hit; do
+    hit=${hit%/bin/cnf.exe}
+    [[ ! -f $hit/launch.sh ]] || printf '%s\n' "$hit"
+  done | awk '!seen[$0]++'
+}
+
+choose() {
+  local list=() cnf=() i reply
+  mapfile -t cnf < <(cnf_folders)
+  mapfile -t list < <(folders)
+  # Without PengVIn on this computer, cnf comes first.
+  if [[ ${#cnf[@]} -gt 0 && ! -d ${list[0]} ]]; then list=("${cnf[@]}" "${list[@]}"); else list+=("${cnf[@]}"); fi
+  printf '\nFound:\n' >&2
+  for i in "${!list[@]}"; do
+    if cnf_of "${list[i]}" >/dev/null; then printf '  %d) cnf      %s\n' $((i + 1)) "${list[i]}" >&2
+    else printf '  %d) PengVIn  %s%s\n' $((i + 1)) "${list[i]}" "$([[ -d ${list[i]} ]] || echo '  (not made yet)')" >&2
+    fi
+  done
+  reply=$(ask "Press Enter for 1, type a number, or paste another PengVIn mods folder or cnf folder: ")
   [[ -n $reply ]] || reply=1
   if [[ $reply =~ ^[0-9]+$ ]]; then
     ((reply >= 1 && reply <= ${#list[@]})) || stop "There is no number $reply in the list."
@@ -161,13 +197,92 @@ switch_on() {
   mv -f -- "$new" "$file"
 }
 
+same() { [[ -f $1 && -f $2 ]] && cmp -s -- "$1" "$2"; }
+
+cnf_open() {
+  local p
+  for p in /proc/[0-9]*/cmdline; do
+    { tr '\0' ' ' <"$p" | grep -qE '(^|[\\/ ])cnf\.exe( |$)'; } 2>/dev/null && return 0
+  done
+  return 1
+}
+
+# cnf: the Windows files of the release, in cnf's bin folder.
+cnf_install() {
+  local dir=$1 bin=$1/bin here=$2 source= mark=$1/bin/vyne/VYNE/.installed-linux file backup
+  ! cnf_open || stop "Close the game first, then run this again."
+  [[ ! -e $bin/vyne/vyne-loader.txt ]] || stop "VYNE already runs here through bin/vyne/vyne-loader.txt, so nothing was changed."
+  [[ ! -e $bin/vise_core.dll ]] || stop "VISE is in this cnf and uses the same file (xinput1_4.dll), so nothing was changed. Take VISE out first, then run this again."
+  if [[ -n $here && -f $here/cnf/XINPUT1_4.dll && -f $here/plugins/VYNE/shvi_core.dll ]]; then
+    source=$here
+  else
+    get_release || stop "The download failed. Unzip VYNE-Release.zip and run the script in it."
+    source=$work/release
+    [[ -f $source/cnf/XINPUT1_4.dll ]] || stop "The newest release has no files for cnf."
+  fi
+  say "Installing"
+  [[ -w $bin ]] || stop "Could not write to $bin. Nothing was changed."
+  # Another mod's file of that name is kept; an older one of ours is not worth keeping.
+  for file in "$bin"/[Xx][Ii][Nn][Pp][Uu][Tt]1_4.[Dd][Ll][Ll]; do
+    [[ -e $file ]] || continue
+    if ! same "$file" "$source/cnf/XINPUT1_4.dll" && ! { [[ -f $mark ]] && [[ $(sha256sum <"$file") == "$(head -n 1 "$mark")" ]]; }; then
+      backup=$bin/VYNE-backup/$(date +%Y%m%d-%H%M%S)
+      mkdir -p -- "$backup"
+      cp -p -- "$file" "$backup/"
+      printf 'Your old %s is kept in %s\n' "${file##*/}" "$backup"
+    fi
+    rm -f -- "$file"
+  done
+  mkdir -p -- "$bin/vyne/VYNE"
+  cp -R -- "$source/plugins/VYNE/." "$bin/vyne/VYNE/"
+  cp -- "$source/cnf/XINPUT1_4.dll" "$bin/XINPUT1_4.dll"
+  {
+    sha256sum <"$bin/XINPUT1_4.dll"
+    (cd -- "$source/plugins/VYNE" && find . -type f)
+  } >"$mark"
+  cat >"$dir/launch-vyne.sh" <<'SH'
+#!/usr/bin/env bash
+# Starts the game with VYNE. Made by VYNE's installer. launch.sh starts it without.
+export WINEDLLOVERRIDES="xinput1_4=n,b${WINEDLLOVERRIDES:+;$WINEDLLOVERRIDES}"
+exec bash "$(dirname "$(realpath "$0")")/launch.sh" "$@"
+SH
+  chmod 755 "$dir/launch-vyne.sh"
+  printf '\nVYNE is in %s\n' "$bin/vyne/VYNE"
+  printf 'Start the game with:\n  %q\nLoad story mode and press F4 (controller: RB + d-pad up).\n' "$dir/launch-vyne.sh"
+  [[ ! -d $bin/keyboard-mouse ]] || printf 'The keyboard and mouse patch is here too. It keeps working.\n'
+  printf 'A new cnf build comes in a new folder: run this script again for that one.\n'
+  printf 'If the menu does not open, look at %s and %s\n' "$bin/vyne/vyne-loader.log" "$bin/vyne/VYNE/shvi.log"
+}
+
+cnf_remove() {
+  local dir=$1 bin=$1/bin mark=$1/bin/vyne/VYNE/.installed-linux file
+  ! cnf_open || stop "Close the game first, then run this again."
+  [[ -f $mark ]] || stop "VYNE was not installed here by this script."
+  if [[ -f $bin/XINPUT1_4.dll && $(sha256sum <"$bin/XINPUT1_4.dll") == "$(head -n 1 "$mark")" ]]; then rm -f -- "$bin/XINPUT1_4.dll"
+  else printf 'Kept, it was changed: %s\n' "$bin/XINPUT1_4.dll"
+  fi
+  tail -n +2 "$mark" | while IFS= read -r file; do
+    [[ $file == ./* && $file != *..* ]] || continue
+    rm -f -- "$bin/vyne/VYNE/$file"
+  done
+  rm -f -- "$mark" "$bin/vyne/vyne-loader.log" "$dir/launch-vyne.sh"
+  find "$bin/vyne" -depth -type d -empty -delete
+  # What was there before VYNE, for example the keyboard and mouse patch.
+  if [[ -d $bin/VYNE-backup && ! -e $bin/XINPUT1_4.dll ]]; then
+    file=$(find "$bin/VYNE-backup" -iname xinput1_4.dll -type f | LC_ALL=C sort | tail -n 1)
+    if [[ -n $file ]]; then cp -p -- "$file" "$bin/XINPUT1_4.dll"; printf 'The XINPUT1_4.dll that was there before VYNE is back.\n'; fi
+  fi
+  printf '\nRemoved VYNE from %s\n' "$dir"
+  [[ ! -d $bin/vyne ]] || printf 'Your settings are still in %s\n' "$bin/vyne/VYNE"
+}
+
 main() {
-  local uninstall= build= mods= arg here= source= version library dest staging name
+  local uninstall= build= mods= cnf= arg here= source= version library dest staging name
   for arg in "$@"; do
     case $arg in
       --uninstall) uninstall=1 ;;
       --build) build=1 ;;
-      -h | --help) printf 'bash LINUX-ONLY.sh [--uninstall | --build] [mods folder]\n'; return ;;
+      -h | --help) printf 'bash LINUX-ONLY.sh [--uninstall | --build] [PengVIn mods folder or cnf folder]\n'; return ;;
       -*) stop "Unknown option $arg" ;;
       *) mods=$(full "$arg"); [[ -d $mods ]] || stop "There is no folder $mods" ;;
     esac
@@ -176,8 +291,18 @@ main() {
   [[ $(uname -m) == x86_64 ]] || stop "VYNE only runs on 64-bit x86 computers."
   [[ $EUID != 0 || -n ${VYNE_ALLOW_ROOT:-} ]] || stop "Run this as yourself, without sudo."
 
-  printf 'VYNE for Linux (PengVIn)\n'
+  printf 'VYNE for Linux (PengVIn and cnf)\n'
   [[ -n $mods ]] || mods=$(choose)
+  if cnf=$(cnf_of "$mods"); then
+    [[ -z $build ]] || stop "--build is only for PengVIn."
+    if [[ -n $uninstall ]]; then cnf_remove "$cnf"; return; fi
+    work=${XDG_CACHE_HOME:-$HOME/.cache}
+    mkdir -p -- "$work"
+    work=$(mktemp -d "$work/vyne-install.XXXXXX")
+    [[ ! -f ${BASH_SOURCE[0]:-} ]] || here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+    cnf_install "$cnf" "$here"
+    return
+  fi
   dest=$mods/vyne
   if [[ -n $uninstall ]]; then
     [[ -e $dest || -L $dest ]] || stop "VYNE is not in $mods"

@@ -213,7 +213,7 @@ void SvCarPut(const std::string& name, bool spawn) {
             }
         }
         if (!Valid(car) || !A::DOES_ENTITY_EXIST(car)) { SvSay("THE CAR CAME BUT I COULD NOT FIND IT. GET IN AND USE 'PUT THIS SETUP ON'", 5000); return; }
-        if (FeatOn("veh.spawninside") && Valid(ctx_.ped)) { A::CLEAR_PED_TASKS_IMMEDIATELY(ctx_.ped, false, true); A::SET_PED_INTO_VEHICLE(ctx_.ped, car, -1); }
+        if (FeatOn("veh.spawninside") && Valid(ctx_.ped)) SeatIn(car);
     }
     svCar_ = SvCarJob{}; svCar_.stage = 1; svCar_.car = car; svCar_.d = d; svCar_.name = name; svCar_.from = GetTickCount64();
 }

@@ -61,13 +61,14 @@ void CodeTick(std::uint64_t now) {
     if (n) CodeKeep(), Log("trainer: safe codes: " + std::to_string(n) + (On263("player.safecodes") ? " made known" : " forgotten again"));
 }
 
-struct MarkSpot { std::uint32_t blip = 0; int kind = 9; float d2 = 0; Vec3 at{}; };
+struct MarkSpot { std::uint32_t blip = 0; int kind = 9; float d2 = 0; Vec3 at{}; bool race = false, hasTo = false; Vec3 to{}; };
 static int MarkRank(int kind) { return kind == 0 ? 0 : kind == 3 ? 1 : kind == 1 ? 2 : kind == 2 || kind == 4 ? 3 : 9; }
 static constexpr std::uint32_t kRaceNext = 0x7343EB17u, kRaceAfter = 0x25C1C0DDu, kRaceMod = 0x826769ACu, kMarkHidden = 0xB946AEF0u;
+static constexpr std::uint32_t kRaceNow = 0x2061C098u, kRaceThen = 0x23D3CF94u, kRaceEnd = 0xEF260B80u;
 std::vector<std::uint32_t> mkBeen_;
 std::uint64_t mkBeenAt_ = 0;
 bool MarkFind(MarkSpot* out, bool starts) {
-    static const bool can = exists_("DOES_BLIP_EXIST") && exists_("GET_BLIP_COORDS");
+    static const bool can = exists_("GET_BLIP_COORDS");
     const unsigned long long base = reinterpret_cast<unsigned long long>(mny::Base());
     unsigned long long pool = 0, gens = 0;
     struct { unsigned long long data; std::uint32_t stride, count; } h{};
@@ -78,6 +79,8 @@ bool MarkFind(MarkSpot* out, bool starts) {
     if (!vicat::QuietRead(gen.data(), gens, gen.size() * 4)) return false;
     const Vec3 me = A::GET_ENTITY_COORDS(ctx_.ped, true);
     MarkSpot best, next;
+    MarkSpot now, then;
+    MarkSpot later;
     int raceMarks = 0;
     for (std::uint32_t i = 0; i < h.count; ++i) {
         if (mask & ~gen[i]) continue;
@@ -90,25 +93,111 @@ bool MarkFind(MarkSpot* out, bool starts) {
         bool hidden = false, race = false;
         if (vicat::QuietRead(&mods, h.data + static_cast<unsigned long long>(i) * h.stride + 0x40, 16) && mods.n && mods.n <= 64 && mny::Ok(mods.at) && vicat::QuietRead(mod, mods.at, (std::min)(mods.n, 16u) * 4))
             for (const std::uint32_t x : mod) hidden |= x == kMarkHidden, race |= x == kRaceMod;
+        const bool after = race && (style == kRaceThen || style == kRaceEnd);
         race = race && (style == kRaceNext || style == kRaceAfter);
         const std::uint32_t blip = (i << 8) | ((gen[i] >> 24) & 0x7Fu);
-        if (!A::DOES_BLIP_EXIST(static_cast<int>(blip))) continue;
         raceMarks += race;
         if (hidden || m->kind == 5) continue;
-        const Vec3 p = A::GET_BLIP_COORDS(static_cast<int>(blip));
+        Vec3 p = A::GET_BLIP_COORDS(static_cast<int>(blip));
+        float own[3]{};
+        if (p.x == 0.0f && p.y == 0.0f && vicat::QuietRead(own, h.data + static_cast<unsigned long long>(i) * h.stride + 0xD0, 12)) p = V(own[0], own[1], own[2]);
         if (!std::isfinite(p.x + p.y + p.z) || (p.x == 0.0f && p.y == 0.0f) || std::fabs(p.x) > 30000.0f || std::fabs(p.y) > 30000.0f) continue;
         const float d2 = Dist2(p, me);
-        if (race && d2 < next.d2 + (next.kind == 9 ? 1e30f : 0.0f)) next = {blip, m->kind, d2, p};
+        if (race && style == kRaceAfter && d2 < later.d2 + (later.kind == 9 ? 1e30f : 0.0f)) later = {blip, m->kind, d2, p};
+        if (race && style == kRaceNext && d2 < next.d2 + (next.kind == 9 ? 1e30f : 0.0f)) next = {blip, m->kind, d2, p};
+        if (after && d2 < then.d2 + (then.kind == 9 ? 1e30f : 0.0f)) then = {blip, m->kind, d2, p};
+        if (style == kRaceNow && d2 < now.d2 + (now.kind == 9 ? 1e30f : 0.0f)) now = {blip, m->kind, d2, p};
         const int rank = MarkRank(m->kind), top = MarkRank(best.kind);
         if (rank == 3 && std::find(mkBeen_.begin(), mkBeen_.end(), blip) != mkBeen_.end()) continue;
         if (rank < top || (rank == top && d2 < best.d2)) best = {blip, m->kind, d2, p};
     }
-    if (raceMarks > 1 && next.kind < 9) best = next;
+    if (next.kind == 9) next = later, later = MarkSpot{};
+    if (raceMarks > 1 && next.kind < 9) best = next, best.race = true, best.hasTo = later.kind < 9, best.to = later.at;
+    if (then.kind < 9 && now.kind < 9) best = now, best.race = best.hasTo = true, best.to = then.at;
+    else if (then.kind < 9) best = then;
+    else if (now.kind < 9 && best.blip == now.blip) best.race = true;
     *out = best;
     return best.kind < 9;
 }
+struct { int stage = 0, tries = 0; std::uint64_t at = 0, end = 0, look = 0; Vec3 gate{}, dir{}; } gate_;
+Vec3 rcCur_{}, rcPrev_{};
+std::uint64_t rcAt_ = 0, rcUntil_ = 0;
+void RaceSeen(const MarkSpot& m) {
+    if (!m.race || Dist2(m.at, rcCur_) < 9.0f) return;
+    rcPrev_ = rcCur_, rcCur_ = m.at;
+}
+static bool FlatDir(const Vec3& a, const Vec3& b, Vec3* out) {
+    const float x = b.x - a.x, y = b.y - a.y, n = std::sqrt(x * x + y * y);
+    if (!(n > 3.0f) || n > 5000.0f) return false;
+    *out = V(x / n, y / n, 0);
+    return true;
+}
+bool GateCounted() {
+    MarkSpot m;
+    return !MarkFind(&m, false) || !m.race || Dist2(m.at, gate_.gate) > 9.0f;
+}
+void GateStart(const MarkSpot& m) {
+    gate_ = {};
+    RaceSeen(m);
+    rcUntil_ = GetTickCount64() + 600000;
+    const bool known = rcPrev_.x != 0.0f || rcPrev_.y != 0.0f;
+    Vec3 in{}, go{};
+    const bool hasIn = FlatDir(known ? rcPrev_ : A::GET_ENTITY_COORDS(ctx_.ped, true), m.at, &in), hasGo = m.hasTo && FlatDir(m.at, m.to, &go);
+    if (!hasIn && !hasGo) return;
+    Vec3 d = hasGo ? go : in;
+    if (hasIn && hasGo && known && in.x * go.x + in.y * go.y > -0.3f) {
+        const float x = in.x + go.x, y = in.y + go.y, n = std::sqrt(x * x + y * y);
+        if (n > 0.1f) d = V(x / n, y / n, 0);
+    }
+    gate_.stage = 1, gate_.gate = m.at, gate_.dir = d, gate_.end = GetTickCount64() + 30000;
+}
+float GateHeading() const { const float h = std::atan2(-gate_.dir.x, gate_.dir.y); return h < 0 ? h + 6.2831853f : h; }
+void GateFace(const Ref& who) { A::SET_ENTITY_HEADING(who, GateHeading()); }
+void GateTick(std::uint64_t now) {
+    if (now < rcUntil_ && now > rcAt_ && !gate_.stage) { rcAt_ = now + 500; MarkSpot m; if (MarkFind(&m, false)) RaceSeen(m); }
+    if (!gate_.stage || now < gate_.at) return;
+    const auto done = [&](const char* how) {
+        char b[160];
+        std::snprintf(b, sizeof(b), "trainer: race checkpoint (%.0f, %.0f): %s, tries %d", gate_.gate.x, gate_.gate.y, how, gate_.tries);
+        Log(b);
+        gate_.stage = 0;
+    };
+    if (now > gate_.end || !Valid(ctx_.ped) || A::IS_ENTITY_DEAD(ctx_.ped)) { done("given up"); return; }
+    if (stp_.phase == 1 || stp_.phase == 2) return;
+    const bool car = ctx_.inVehicle && Valid(ctx_.veh);
+    const Ref who = car ? ctx_.veh : ctx_.ped;
+    const Vec3 d = gate_.dir;
+    if (gate_.stage == 1) {
+        GateFace(who);
+        gate_.stage = 2, gate_.at = now + 500;
+        return;
+    }
+    if (gate_.stage == 2) {
+        if (GateCounted()) { done("counted"); return; }
+        if (gate_.tries >= 3) { done("NOT counted"); return; }
+        ++gate_.tries;
+        const float back = car ? 14.0f : 7.0f;
+        Vec3 p = V(gate_.gate.x - d.x * back, gate_.gate.y - d.y * back, gate_.gate.z + 0.5f);
+        float g[4] = {}, n[4] = {};
+        const bool ground = A::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD(V(p.x, p.y, gate_.gate.z + 4.0f), reinterpret_cast<std::uint64_t>(g), reinterpret_cast<std::uint64_t>(n)) && std::fabs(g[0] - gate_.gate.z) < 6.0f;
+        if (ground) p.z = g[0] + 1.0f;
+        A::SET_ENTITY_COORDS(who, p, false, false, false, false, -1.0f);
+        GateFace(who);
+        if (car && ground) A::SET_VEHICLE_ON_GROUND_PROPERLY(who, true, 0, false);
+        gate_.stage = 3, gate_.at = now + 200, gate_.look = now + 3200;
+        return;
+    }
+    const Vec3 me = A::GET_ENTITY_COORDS(who, true);
+    const float along = (me.x - gate_.gate.x) * d.x + (me.y - gate_.gate.y) * d.y;
+    if (GateCounted()) { done("counted on the way through"); return; }
+    if (!car) { MoveTo(ctx_, V(gate_.gate.x, gate_.gate.y, gate_.gate.z + 1.0f)); GateFace(who); gate_.stage = 2, gate_.at = now + 900; return; }
+    if (along > 10.0f || now > gate_.look) { gate_.stage = 2, gate_.at = now + 300; return; }
+    A::SET_VEHICLE_FORWARD_SPEED(who, 12.0f, false);
+    gate_.at = now + 100;
+}
 void MarkGo(const MarkSpot& m) {
-    StartSafeTeleport(ctx_, m.kind == 2 ? "mission start" : m.kind == 4 ? "race start" : m.kind == 3 ? "race finish" : "mission marker", m.at);
+    if (m.race) GateStart(m); else gate_.stage = 0;
+    StartSafeTeleport(ctx_, m.kind == 2 ? "mission start" : m.kind == 4 ? "race start" : m.kind == 3 ? "race finish" : "mission marker", m.at, gate_.stage ? GateHeading() : -1.0f);
     if (m.at.z != 0.0f) stp_.exact = true, stp_.snap = true;
 }
 MarkSpot mkSeen_, mkDone_;
@@ -118,7 +207,7 @@ bool wpWas_ = false, wpFirst_ = true, mkFirst_ = true;
 void MarkTick(std::uint64_t now) {
     if (now < mkAt_ || !Valid(ctx_.ped)) return;
     mkAt_ = now + 250;
-    const bool busy = stp_.phase != 0 || A::IS_ENTITY_DEAD(ctx_.ped) || BusyScreen();
+    const bool busy = stp_.phase != 0 || gate_.stage || A::IS_ENTITY_DEAD(ctx_.ped) || BusyScreen();
     if (!On263("tp.automarker")) mkFirst_ = true, mkSeen_ = MarkSpot{};
     else {
         MarkSpot m;
@@ -288,7 +377,7 @@ void HitTick(Ctx& c, std::uint64_t now) {
 void Undo263Tick() {
     const std::uint64_t now = GetTickCount64();
     if (const std::size_t n = landmarks_.size() + leo10Locs_.size() * 1000; n != teCount_) teCount_ = n, lp_[LP_TELE].refill = true;
-    CodeTick(now), MarkTick(now), StreetTick(now), HitTick(ctx_, now);
+    CodeTick(now), MarkTick(now), GateTick(now), StreetTick(now), HitTick(ctx_, now);
 }
 void Undo263Reg() {
     using C = Category;
@@ -299,7 +388,7 @@ void Undo263Reg() {
         if (now > mkBeenAt_ + 120000) mkBeen_.clear();
         if (!MarkFind(&m, true) && !mkBeen_.empty()) mkBeen_.clear(), m = MarkSpot{}, MarkFind(&m, true);
         if (MarkRank(m.kind) == 3) mkBeen_.push_back(m.blip), mkBeenAt_ = now;
-        if (m.kind == 9) { flash_ = "THERE IS NO MISSION OR RACE MARKER ON THE MAP", flashUntil_ = GetTickCount64() + 3000; return; }
+        if (m.kind == 9) { flash_ = "THERE IS NO MISSION OR RACE MARKER ON THE MAP", flashUntil_ = GetTickCount64() + 3000, Log("trainer: marker teleport: no marker found"); return; }
         mkDone_ = m;
         MarkGo(m);
     });

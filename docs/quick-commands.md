@@ -46,6 +46,7 @@ Press F5, type a command and press Enter. Commands with a switch take `on` or `o
 | `freecam2 [on/off]` | Free camera, the game keeps running | `flycam`, `drone` |
 | `freezestudio [on/off]` | Off = the world keeps running in the Photo Studio | `studiofreeze` |
 | `freezecam [on/off]` | Time stands still while Freecam2 is on | `camfreeze` |
+| `bodycam [on/off]` | The view and the weapon move as with a body camera | `bodycamera`, `bc` |
 | `hidehud [on/off]` | No HUD on the screen | `hud`, `nohud` |
 | `freezekarma [on/off]` | The criminal profile stays as it is | `karma`, `lockkarma`, `freezeprofile` |
 | `giveitem <item> <how many>` | Everything in Items + Money: adrenaline 50, propane tank, cash 5000 | `giveitems`, `additem`, `getitem` |

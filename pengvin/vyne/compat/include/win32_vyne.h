@@ -183,6 +183,7 @@ void GetSystemTime(SYSTEMTIME *);
 SHORT GetAsyncKeyState(int);
 SHORT GetKeyState(int);
 BOOL GetCursorPos(POINT *);
+BOOL SetCursorPos(int, int);
 BOOL ScreenToClient(HWND, POINT *);
 unsigned MapVirtualKeyW(unsigned, unsigned);
 int ToUnicode(unsigned, unsigned, const BYTE *, wchar_t *, int, unsigned);

@@ -35,6 +35,16 @@ void DrawList::AddImage(int slot, const float* q, std::uint32_t rgba) {
     for (int i = 0; i < 4; ++i) it.qx[i] = q[i * 2], it.qy[i] = q[i * 2 + 1];
     back_.push_back(std::move(it));
 }
+void DrawList::AddMesh(const MeshCorner* tri, std::size_t corners, const MeshLine* line, std::size_t lines) {
+    corners = tri ? corners / 3 * 3 : 0, lines = line ? lines : 0;
+    if ((!corners && !lines) || corners > 300000 || lines > 60000) return;
+    auto m = std::make_shared<MeshItem>();
+    m->tri.assign(tri, tri + corners), m->line.assign(line, line + lines);
+    DrawItem it;
+    it.kind = DrawItem::Kind::Mesh;
+    it.mesh = std::move(m);
+    back_.push_back(std::move(it));
+}
 
 void DrawList::AddRoundRect(float x, float y, float w, float h, std::uint32_t rgba, std::uint32_t rgba2, float radius, float thickness) {
     DrawItem it;

@@ -90,8 +90,10 @@ void StudioKeys(unsigned char* base, unsigned long long studio, bool shown, bool
         const float to = 1000.0f;
         if (far > 0.5f && far < 200.0f && vicat::SnapWrite(studio + 0xF0, &to, 4)) { char b[90]; std::snprintf(b, sizeof(b), "trainer: photo studio: lights may be moved %.0f m now (was %.1f)", to, far); shvi::api()->log(b); }
     }
-    if (!shown) return;
-    if (nav) {
+    if (!shown) {
+        const auto k = [](int v) { return trainer::mny::Key(v); };
+        if (!(trainer::mny::ReadPad().buttons & 0xFu) && !k(VK_UP) && !k(VK_DOWN) && !k(VK_LEFT) && !k(VK_RIGHT)) return;
+    } else if (nav) {
         const auto k = [](int v) { return trainer::mny::Key(v); };
         const bool fly = k('W') || k('A') || k('S') || k('D') || k(VK_SPACE) || k(VK_CONTROL), menu = k(VK_UP) || k(VK_DOWN) || k(VK_LEFT) || k(VK_RIGHT) || k(VK_RETURN);
         if (!fly || menu) return;
@@ -172,6 +174,7 @@ struct StudioPlace {
     double yaw = 0, pitch = 0;
     unsigned long long gameTurn = 0;
     double at[3] = {}, was[3] = {};
+    float fovOwn = 0.0f, fovMine = 0.0f;
     LARGE_INTEGER t{};
 } g_studioAt;
 void StudioWorld(const float* p, double* w) {
@@ -194,6 +197,7 @@ void StudioBefore(void* cam) {
     float* p = reinterpret_cast<float*>(static_cast<unsigned char*>(cam) + 0x50);
     if (s.cam == cam && std::memcmp(p, s.mine, 16) == 0) std::memcpy(p, s.own, 16);
     if (s.cam == cam && std::memcmp(p - 12, s.mineAx, 48) == 0) std::memcpy(p - 12, s.ownAx, 48);
+    if (s.cam == cam && s.fovMine != 0.0f && p[8] == s.fovMine) p[8] = s.fovOwn;
 }
 void StudioAfter(void* cam) {
     StudioPlace& s = g_studioAt;
@@ -207,10 +211,11 @@ void StudioAfter(void* cam) {
     if (s.cam != cam || s.run != run) {
         const bool keep = s.run == run && s.cam;
         s.cam = cam, s.run = run, s.t = now;
-        if (!keep) std::memcpy(s.at, game, sizeof(game)), s.yaw = s.pitch = 0, s.gameTurn = 0;
+        if (!keep) std::memcpy(s.at, game, sizeof(game)), s.yaw = s.pitch = 0, s.gameTurn = 0, wardhook::phZoom.store(1.0f);
         std::memcpy(s.ownAx, side, 48);
         wardhook::phMx.store(0), wardhook::phMy.store(0);
         std::memcpy(s.was, game, sizeof(game));
+        s.fovMine = 0.0f;
     }
     const double dt = std::clamp(static_cast<double>(now.QuadPart - s.t.QuadPart) / static_cast<double>(f.QuadPart), 0.0, 0.1);
     s.t = now;
@@ -241,6 +246,9 @@ void StudioAfter(void* cam) {
         for (int i = 0; i < 3; ++i) s.at[i] += (ahead[i] * ahead2 + side[i] * to) * step;
         s.at[2] += rise * step;
     }
+    s.fovMine = 0.0f;
+    if (const float zoom = wardhook::phZoom.load(), fov = p[8]; zoom != 1.0f && fov > 1.0f && fov < 130.0f)
+        s.fovOwn = fov, p[8] = s.fovMine = std::clamp(2.0f * std::atan(std::tan(fov * 0.00872665f) * zoom) * 57.29578f, 3.0f, 120.0f);
     std::memcpy(s.was, game, sizeof(game));
     std::memcpy(s.own, p, 16);
     const std::int16_t q[2] = {static_cast<std::int16_t>(s.at[0] / 32.0), static_cast<std::int16_t>(s.at[1] / 32.0)};

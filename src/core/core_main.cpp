@@ -1613,7 +1613,7 @@ bool HookArms() {
     MH_Initialize();
     for (const One& h : hooks) {
         void* target = base + h.rva;
-        if (MH_CreateHook(target, h.detour, reinterpret_cast<void**>(h.orig)) != MH_OK || MH_EnableHook(target) != MH_OK) {
+        if (MH_CreateHook(target, h.detour, reinterpret_cast<void**>(h.orig)) != MH_OK || MH_QueueEnableHook(target) != MH_OK) {
             SHVI_LOG("weapons anywhere: could not hook %s", h.name);
             return false;
         }
@@ -1625,7 +1625,7 @@ bool HookArms() {
     if (id && *id == 0x40BE3B9CE6EC01B3ull) {
         LoadFlagBlocks();
         if (MH_CreateHook(base + kSpcf, reinterpret_cast<void*>(&SpcfDetour), reinterpret_cast<void**>(&g_origSpcf)) == MH_OK &&
-            MH_EnableHook(base + kSpcf) == MH_OK)
+            MH_QueueEnableHook(base + kSpcf) == MH_OK)
             SHVI_LOG("weapons anywhere: SET_PED_CONFIG_FLAG on the player is watched");
     } else {
         SHVI_LOG("weapons anywhere: SET_PED_CONFIG_FLAG is not where the table says: ped flags not watched");
@@ -1636,7 +1636,7 @@ bool HookArms() {
     if (!hid || *hid != 0x21C39C1303337791ull)
         SHVI_LOG("weapons anywhere: _HIDE_PED_WEAPONS is not where the table says: not watched");
     else if (MH_CreateHook(base + kHide, reinterpret_cast<void*>(&HideDetour), reinterpret_cast<void**>(&g_origHide)) == MH_OK &&
-             MH_EnableHook(base + kHide) == MH_OK)
+             MH_QueueEnableHook(base + kHide) == MH_OK)
         SHVI_LOG("weapons anywhere: _HIDE_PED_WEAPONS on the player is watched");
     else
         SHVI_LOG("weapons anywhere: _HIDE_PED_WEAPONS could not be hooked");
@@ -1646,10 +1646,14 @@ bool HookArms() {
     if (!fid || *fid != 0xBDA0EE0E3985B6EFull)
         SHVI_LOG("weapons anywhere: the focus preset native is not where the table says: not blocked");
     else if (MH_CreateHook(base + kFocus, reinterpret_cast<void*>(&FocusDetour), reinterpret_cast<void**>(&g_origFocus)) == MH_OK &&
-             MH_EnableHook(base + kFocus) == MH_OK)
+             MH_QueueEnableHook(base + kFocus) == MH_OK)
         SHVI_LOG("weapons anywhere: the scripts' player action disable (focus preset) is blocked while on");
     else
         SHVI_LOG("weapons anywhere: the focus preset native could not be hooked");
+    if (MH_ApplyQueued() != MH_OK) {
+        SHVI_LOG("weapons anywhere: the hooks could not be switched on");
+        return false;
+    }
     InstallWatch(base);
     return true;
 }

@@ -89,7 +89,7 @@ void FtTwinBack(FtItem& i) {
 }
 void FtTwinTick(std::uint64_t now, ModelKey want) {
     if (!ftTrash_.empty() && FxOwner()) {
-        for (Ref r : ftTrash_) if (Valid(r) && A::DOES_ENTITY_EXIST(r)) A::SET_ENTITY_AS_MISSION_ENTITY(r, true, true), A::DELETE_OBJECT(shvi_p2u(&r));
+        for (Ref r : ftTrash_) if (Valid(r) && A::DOES_ENTITY_EXIST(r)) TakeIt(r, true, true), A::DELETE_OBJECT(shvi_p2u(&r));
         ftTrash_.clear();
     }
     if (want) ftTwinUse_ = now;
@@ -139,7 +139,7 @@ void FtAway(FtItem& i) {
     if (Valid(i.twin)) FtTwinBack(i);
     if (!i.gone) i.gone = GetTickCount64(), A::SET_ENTITY_VISIBLE(i.r, false), A::FREEZE_ENTITY_POSITION(i.r, true);
     if (!FxOwner()) return;
-    A::SET_ENTITY_AS_MISSION_ENTITY(i.r, true, true);
+    TakeIt(i.r, true, true);
     Ref x = i.r;
     A::DELETE_OBJECT(shvi_p2u(&x));
 }

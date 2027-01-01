@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.0.8
+
+*New*
+- **cnf**: VYNE is tested on [cnf](README.md#install-guide) on Windows, and both installers know it: `INSTALL-VYNE.cmd` on Windows and `LINUX-ONLY.sh` on Linux. They find cnf or take its folder. No files of cnf are changed.
+- **Mechanic, wardrobe, tattoos and hair salon open where you are**, also from inside a vehicle. You don't have to stop the car for the mechanic.
+- **Tools you can use**: 31 tools that do a real job, like the leaf blower, garden hose, jackhammer, welding torch, pressure washer and fishing rod. They are under Player > Items + Money, see the [docs](docs/player.md#tools-you-can-use).
+- **Everything you can hold**: all things you can hold, sorted by kind, on the same page.
+- **Bodycam**: the view and the weapon move as with a body camera, without a logo, a fisheye or other lens effects. With **Always aim down sight**, and the quick command `bodycam`.
+- **Object Dropper**: takes the place of the old Place objects page. A browser with a 3D picture of every object: drag one into the world, then move, turn and resize it with handles. Hold Ctrl for steps.
+
+*Changed*
+- **Race markers**: your car faces the right way at a checkpoint, and drives through it so that it counts.
+- **License Plate** in the mechanic menu: the camera shows the back plate while you type.
+- **Wardrobe**: always the full one, also in the chapters where the game has a small one.
+- **Photo Studio**: you see the rain fall while time runs, and with its menu hidden D-pad up / down changes the field of view and left / right the camera speed.
+- **Orbital strike** leaves cracks in the ground every time.
+
+*Fixed*
+- Crashes when you spawn cars, become another character, or load a save.
+- Money for BuckMe was not taken by the game.
+- **Esc** leaves Freecam2.
+- **Flip** is checked and tried again.
+- Hair moved strangely in the Photo Studio while time runs.
+
+*Good to know*
+- Not all of this is tried in the game on every build yet. Tell us in the [issues](https://github.com/VYNEMenu/VYNE/issues) what does not work.
+- On Linux, cnf runs the Windows version of VYNE through Proton. We tested that the files load there, but nobody has played with it yet: tell us how it goes. Start the game with `launch-vyne.sh`, which the installer puts next to `launch.sh`.
+
 ## 1.0.7
 
 *New*

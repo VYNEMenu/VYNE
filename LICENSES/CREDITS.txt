@@ -3,13 +3,15 @@ keeping its place and the opened Home search by Lumice.
 
 CODE OR DATA IN VYNE
 ScriptHook VI - modpapi and contributors: the core VYNE is built on, and the native database (CC BY 4.0)
-Kerosene - ACDevkit and the Kerosene contributors (MIT): tornado and earthquake (Gamen0ut), bank vaults (Syarx), other parts
+Kerosene - ACDevkit and the Kerosene contributors (MIT): tornado and earthquake (Gamen0ut), bank vaults (Syarx),
+  the way the shop screens open anywhere (Mod Shop and Barber Anywhere by D-E-N-U, Wardrobe Anywhere by Solilord), other parts
 Menyoo DX12 - joeplenty (MIT)
 VIper - viper-community (GPL-3.0-or-later / LGPL-2.1-or-later): natives and layouts
 ExtendedShops - iMex6K (GPL-3.0): shop screens
 Z-ROX and Modmee - KLVS and contributors (GPL-3.0-or-later): character looks
 gta6-mission-replay - PhialsBasement (GPL-3.0): mission replay
 Route Arrows - SpysyWeeb (MIT): the arrows on the road, in samples/trainer/routearrows
+gta6-bodycam - arefloid (MIT): how the view and the weapon move in the bodycam
 rage.tools / vi-data - ragetools (rage.tools: MIT): lists of names
 Leonida - the list of hidden maps (hiddenmaps.dat)
 WebView2 - Microsoft; MinHook - Tsuda Kageyu; Dear ImGui - Omar Cornut; Zydis - zyantific

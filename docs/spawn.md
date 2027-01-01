@@ -36,41 +36,29 @@ The same page as [Player > Items + Money](player.md#items--money).
 
 ## Place objects
 
-- **Place and edit objects in Freecam2**: look at an object and take it, or put a new one where you look
-- **Kind of object**: 173 kinds, then pick the object
-- **Object**
-- **Search**: type a name and the list follows
-- **Spawn it ahead of you**
-- **Spawn copy of nearest object**
-- **Pick the nearest object**
-- **Carry it where you look**
-- **Distance**: in metres (1 to 40)
-- **Height**: in metres (-5 to 20)
-- **Turn**: in degrees (0 to 360)
-- **Tilt forward** and **Tilt sideways**: in degrees (-180 to 180)
-- **Put it on the ground**
-- **Freeze it in place**
-- **Walk through it**
-- **See-through**: 255 = solid (0 to 255)
-- **Copy it**
-- **Delete it**
-- **Let go of it**
-- **Placed objects can fall and be pushed**
+- **Object Dropper mode**: Freecam2 with a browser of every object in the game at the bottom
 - **Remove every object I placed**
 
-| Objects in Freecam2 | Keyboard and mouse | Controller |
-|---|---|---|
-| Take it / put it down | Left click | A |
-| Turn | Mouse wheel | D-pad left / right |
-| Tilt | Arrow keys | |
-| Height | Page Up / Page Down | D-pad up / down |
-| Nearer / farther | Right mouse button and the wheel | |
-| On the ground / in the air | F | R3 |
-| Copy | C | Y |
-| Remove | Delete | X |
-| Another one | B | |
-| Put it back | Z | B |
-| Slow and exact | Hold Alt | |
+In the browser, pick a kind or type in the search. Each object has a 3D picture. Drag it into the world, or double click it.
+
+Click an object in the world to choose it, also one of the game's own or a vehicle. Arrows move it, rings turn it, cubes change its size, and the white cube changes the whole size. Or drag the object itself.
+
+The **Options** tab of the browser has:
+
+- **Physics**: it can fall, roll and be pushed
+- **No collision**: you and cars go through it
+- **See-through**
+- **Put on the ground**, **Copy**, **Straight, normal size**, **Undo**, **Remove** and **Remove all**
+
+| In the Object Dropper | Key |
+|---|---|
+| Look around | Hold the right mouse button |
+| Steps while you pull a handle | Hold Ctrl |
+| Copy | C |
+| Remove | Delete |
+| Undo | Z |
+| On the ground | G |
+| Leave | Esc |
 
 ## More
 

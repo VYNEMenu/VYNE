@@ -333,6 +333,11 @@ BOOL GetCursorPos(POINT *p) {
     return 1;
 }
 
+// PengVIn has no call that moves the pointer: it stays where the look around left it.
+BOOL SetCursorPos(int, int) {
+    return 0;
+}
+
 // The pointer is already in the window's pixels.
 BOOL ScreenToClient(HWND, POINT *) {
     return 1;

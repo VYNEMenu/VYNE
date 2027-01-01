@@ -6,7 +6,7 @@
 
 ## Open Mechanic Menu
 
-The first row: opens the game's own mechanic screen right where you are, with everything free. What VYNE adds to it is under [Mechanic menu](#mechanic-menu).
+The first row: opens the game's own mechanic screen right where you are, with everything free. You don't have to stop the car. What VYNE adds to it is under [Mechanic menu](#mechanic-menu).
 
 The rows at the bottom of the Vehicle page:
 

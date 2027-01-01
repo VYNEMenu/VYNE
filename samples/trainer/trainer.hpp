@@ -205,6 +205,10 @@ namespace placehook {
 struct Flight { float from[3] = {}, to[3] = {}; float seconds = 1.0f, angle = 0.0f; long long t0 = 0; std::uint64_t until = 0; bool lying = false; };
 inline std::atomic<std::uint64_t> car{0}, gun{0};
 inline std::atomic<float> extra{0.0f};
+struct Thing { std::atomic<std::uint64_t> who{0}; std::atomic<float> wide{0.0f}, high{0.0f}; };
+inline constexpr int kMost = 64;
+inline Thing things[kMost];
+inline std::atomic<int> thingsN{0};
 inline std::atomic<unsigned> carHits{0}, gunHits{0};
 inline std::atomic<bool> ready{false};
 inline std::mutex mu;
@@ -228,6 +232,9 @@ inline std::atomic<float> cloudUp{0.0f}, cloudThick{1.0f}, level[3] = {-1.0f, -1
 inline std::atomic<bool> any{false}, ready{false};
 inline std::atomic<unsigned long long> rainUntil{0};
 inline std::atomic<bool> rainReady{false};
+inline std::atomic<unsigned long long> liveUntil{0};
+inline std::atomic<bool> liveReady{false};
+inline void (*peopleForStudio)(bool) = nullptr;
 inline std::atomic<bool> mechLight{false};
 struct LampSet { float at[9][3]; float power[9]; float reach; int n; };
 inline SRWLOCK lampLock = SRWLOCK_INIT;
@@ -318,8 +325,9 @@ inline std::atomic<unsigned long long> phSeen{0}, phCamAt{0};
 inline std::atomic<bool> phShown{false}, phCam{false}, phClose{false}, phStill{false};
 inline std::atomic<int> phSay{0};
 inline std::atomic<float> phX{0.0f}, phY{0.0f}, phZ{0.0f}, phSpeed{15.0f}, phStick{0.0f};
+inline std::atomic<bool> dropOn{false};
 inline std::atomic<bool> menuOpen{false}, menuOver{false}, phNav{false}, menuLook{false}, menuType{false}, menuKeys{false};
-inline std::atomic<float> phTurn{1.0f}, phPadX{0.0f}, phPadY{0.0f};
+inline std::atomic<float> phTurn{1.0f}, phPadX{0.0f}, phPadY{0.0f}, phZoom{1.0f};
 inline std::atomic<long> phMx{0}, phMy{0};
 inline bool StudioLive() {
     const unsigned long long seen = phSeen.load();
@@ -331,6 +339,7 @@ inline void TellLook() {
     if (!tell) return;
     const bool menu = menuOpen.load();
     unsigned f = menu ? (menuOver.load() ? 4u : 0u) | (menuLook.load() ? 0u : 1u) : 0u;
+    if (dropOn.load()) f |= 5u;
     if (StudioLive()) f |= phStill.load() ? 6u : 7u;
     if (menuKeys.load() && !StudioLive()) f |= 16u;
     if (menuType.load()) f |= 8u;
@@ -369,6 +378,11 @@ inline int (*makeupPicked)() = nullptr;
 inline void (*shopClosed)() = nullptr;
 inline long long (*mechCash)(unsigned inv) = nullptr;
 inline std::atomic<bool> mechMine{false};
+inline std::atomic<unsigned long long> mechOwn{0}, moCtl{0};
+inline std::atomic<int> moJob{0}, moDone{0};
+inline std::atomic<bool> moUp{false};
+inline std::uint64_t moArgs[14] = {};
+inline unsigned long long (*mechOp)(int what, unsigned long long arg) = nullptr;
 inline void (*mechTree)(bool on) = nullptr;
 inline void (*mechFree)(bool on) = nullptr;
 inline std::atomic<std::uint32_t> shopFn{0};
@@ -423,6 +437,7 @@ inline std::atomic<unsigned> brainForce{0};
 inline std::atomic<int> brainHooks{0};
 inline std::atomic<unsigned> brainYes{0};
 inline int (*shopStart)(char* said, unsigned n) = nullptr;
+inline int (*shopDrop)() = nullptr;
 inline int (*shopKeep)(int slot, unsigned hash, char* said, unsigned n) = nullptr;
 inline std::atomic<unsigned long long> shopStartedAt{0};
 inline std::atomic<unsigned> worldshopsTid{0};
@@ -490,6 +505,7 @@ inline std::atomic<std::uint64_t> askObj{0};
 inline std::atomic<int> askDone{0}, askReady{0};
 inline std::atomic<std::uint32_t> unlockUntil{0};
 inline std::atomic<int> unlockOn{-1}, unlockReady{0};
+inline std::atomic<bool> wardFull{false};
 inline std::atomic<unsigned long long> shopThr{0};
 inline std::atomic<unsigned> shopTid{0};
 inline bool (*endThread)(unsigned id) = nullptr;
@@ -504,6 +520,8 @@ inline void (*checkWrite)() = nullptr;
 inline std::atomic<std::uint32_t> checkAt{0};
 inline void (*report)() = nullptr;
 inline bool (*waitLonger)(unsigned long long prog) = nullptr;
+inline bool (*waitPace)(int points) = nullptr;
+inline std::atomic<int> soShow{0};
 inline void (*waitBack)() = nullptr;
 inline void (*keepOutfits)() = nullptr;
 inline std::atomic<std::uint32_t> reportAt{0}, report2At{0};
@@ -997,6 +1015,55 @@ inline int InvAddAt(unsigned char* base, int invId, unsigned item, const unsigne
         }
         return r;
     } __except (1) { return 4; }
+}
+struct BuckSpot { unsigned long long guid[2], has[2]; long long room, x; unsigned slot, y; };
+static_assert(sizeof(BuckSpot) == 0x38);
+inline long long BuckPut(unsigned char* base, int invId, long long want, long long& room, unsigned& places) {
+    static const unsigned char sFit[16] = {0x41,0x57,0x41,0x56,0x41,0x54,0x56,0x57,0x55,0x53,0x48,0x81,0xec,0x10,0x01,0x00}, sMake[16] = {0x41,0x57,0x41,0x56,0x56,0x57,0x55,0x53,0x48,0x81,0xec,0x48,0x01,0x00,0x00,0x44};
+    static const unsigned char sAsk[5] = {0xe8,0xe4,0x58,0x48,0xff}, sEnd[12] = {0x41,0x57,0x41,0x56,0x56,0x57,0x53,0x48,0x83,0xec,0x20,0x48}, sLock[12] = {0x41,0x57,0x41,0x56,0x56,0x57,0x55,0x53,0x48,0x83,0xec,0x28};
+    static const unsigned char sFind[12] = {0x56,0x57,0x53,0x48,0x83,0xec,0x20,0x48,0x8d,0xb1,0x00,0x78}, sCtx[12] = {0x45,0x33,0xc0,0x33,0xc9,0x41,0x8d,0x50,0x02,0xe9,0x52,0x1b}, sUnlock[12] = {0x48,0x8b,0x01,0xff,0x49,0x10,0x75,0x2a,0x49,0xb8,0x00,0x00};
+    static const unsigned char sSend[5] = {0xe9,0xab,0x3a,0x2d,0xfc};
+    room = 0, places = 0;
+    if (!base || !invId || want <= 0) return -1;
+    __try {
+        if (std::memcmp(base + 0x008F8C70u, sFit, 16) || std::memcmp(base + 0x02EBA520u, sMake, 16) || std::memcmp(base + 0x03EB3457u, sAsk, 5) || std::memcmp(base + 0x00BFE920u, sEnd, 12) ||
+            std::memcmp(base + 0x00004B40u, sLock, 12) || std::memcmp(base + 0x00B44D50u, sFind, 12) || std::memcmp(base + 0x055DB994u, sCtx, 12) || std::memcmp(base + 0x04D9DAB0u, sUnlock, 12) ||
+            std::memcmp(base + 0x0583D700u, sSend, 5)) return -1;
+        void* mutex = base + 0x0AAD44E0u;
+        long long done = 0;
+        reinterpret_cast<void(__fastcall*)(void*)>(base + 0x00004B40u)(mutex);
+        __try {
+            void* all = *reinterpret_cast<void**>(base + 0x0A922BD8u);
+            void* inv = all ? reinterpret_cast<void*(__fastcall*)(void*, int)>(base + 0x00B44D50u)(all, invId) : nullptr;
+            void* account = reinterpret_cast<void*(__fastcall*)(unsigned)>(base + 0x03338D40u)(0x545AA73Au);
+            if (!inv || !account) return -1;
+            struct { unsigned cap, n; BuckSpot* at; BuckSpot in[4]; } v{};
+            v.cap = 4, v.at = v.in;
+            reinterpret_cast<bool(__fastcall*)(void*, unsigned, long long, void*, void*, void*)>(base + 0x008F8C70u)(inv, 0x7C407083u, want, &v, account, nullptr);
+            reinterpret_cast<void(__fastcall*)()>(base + 0x055DB994u)();
+            for (unsigned i = 0; i < v.n && i < 16 && v.at; ++i) {
+                const BuckSpot p = v.at[i];
+                if (!p.guid[0] && !p.guid[1]) continue;
+                if (p.slot != 0x5A709045u && p.slot != 0x006854CFu && p.slot != 0x81CC2559u && p.slot != 0x9E5F7B71u && p.slot != 0x33AFF5CFu) continue;
+                ++places;
+                if (p.room <= 0) continue;
+                room += p.room;
+                const long long n = want - done < p.room ? want - done : p.room;
+                if (n <= 0) continue;
+                alignas(16) unsigned char request[0x200] = {};
+                alignas(16) unsigned char none[16];
+                std::memcpy(none, base + 0x0ABB6900u, 16);
+                reinterpret_cast<void*(__fastcall*)(void*, unsigned, long long, const void*, unsigned, unsigned char, unsigned, const void*, void*, unsigned char)>(base + 0x02EBA520u)(request, 0x7C407083u, n, p.guid, p.slot, 0, 0xBC9403C8u, none, nullptr, 1);
+                const unsigned no = *reinterpret_cast<unsigned*>(base + 0x0AB3CD80u);
+                unsigned id = no;
+                reinterpret_cast<void(__fastcall*)(void*, unsigned*, const void*, bool)>(base + 0x0583D700u)(inv, &id, request, false);
+                reinterpret_cast<void(__fastcall*)(void*)>(base + 0x00BFE920u)(request);
+                if (id != no) done += n;
+            }
+            if (v.at && v.at != v.in) reinterpret_cast<void(__fastcall*)(void*)>(base + 0x04D9C130u)(v.at);
+        } __finally { reinterpret_cast<void(__fastcall*)(void*)>(base + 0x04D9DAB0u)(mutex); }
+        return done;
+    } __except (1) { return -1; }
 }
 inline unsigned PlayerInventoryId(unsigned char* base) {
     if (!base) return 0;
@@ -1546,7 +1613,7 @@ inline unsigned IdleRoot(unsigned want) {
     for (unsigned long long p : v) {
         unsigned long long root = 0, code = 0;
         unsigned h = 0;
-        if (!Plausible(p) || !SnapRead(&root, p + 0x20, 8) || !Plausible(root) || (root & 0xFFFFF)) continue;
+        if (!Plausible(p) || !SnapRead(&root, p + 0x20, 8) || !Plausible(root) || (root & 0xFFF)) continue;
         if (!SnapRead(&h, root + 0x10, 4) || !h || !SnapRead(&code, root + 0xE8, 8) || code < root || code - root > 0x10000) continue;
         if (h == want) return h;
         if (!found) found = h;
@@ -1556,7 +1623,7 @@ inline unsigned IdleRoot(unsigned want) {
 inline bool WardIs(unsigned long long obj) {
     unsigned long long head = 0, screen = 0, head2 = 0;
     unsigned h = 0;
-    if (!SnapRead(&head, obj, 8) || (head & 0xFFFFF) != 0xC0648 || !Plausible(head)) return false;
+    if (!SnapRead(&head, obj, 8) || (head & 0xFFF) != 0x648 || !Plausible(head)) return false;
     const unsigned long long prog = head - 0xAC0648;
     if (!SnapRead(&h, prog + 0x10, 4) || h != 0x08D17348u) return false;
     return SnapRead(&screen, obj + 8 + 0x80, 8) && Plausible(screen) && SnapRead(&head2, obj + 8 + 0x10, 8) && Plausible(head2);
@@ -1564,7 +1631,7 @@ inline bool WardIs(unsigned long long obj) {
 inline bool MechIs(unsigned long long obj) {
     unsigned long long head = 0;
     unsigned h = 0;
-    if (!SnapRead(&head, obj, 8) || (head & 0xFFFFF) != 0x46B20 || !Plausible(head)) return false;
+    if (!SnapRead(&head, obj, 8) || (head & 0xFFF) != 0xB20 || !Plausible(head)) return false;
     return SnapRead(&h, head - 0xC46B20 + 0x10, 4) && h == 0x08D17348u;
 }
 inline unsigned long long VmType(unsigned long long prog, unsigned index) {
@@ -1594,8 +1661,32 @@ inline void VmScanRange(unsigned long long a, unsigned long long to, const std::
         a = re;
     }
 }
+inline void VmHeapScan(const std::vector<unsigned long long>& types, VmHits& out) {
+    unsigned long long size = 0, seen = 0;
+    unsigned char* base = TitleBase(&size);
+    if (!base || size < 0x0ABCE1F0ull) return;
+    for (const unsigned at : {0x0ABCE1E8u, 0x0ABCE178u}) {
+        unsigned long long p = 0;
+        MEMORY_BASIC_INFORMATION m{};
+        if (!SnapRead(&p, reinterpret_cast<unsigned long long>(base) + at, 8) || p < 0x10000 || p >= 0x7FFFFFFF0000ull || !VirtualQuery(reinterpret_cast<const void*>(p), &m, sizeof(m)) || m.State != MEM_COMMIT) continue;
+        const unsigned long long from = reinterpret_cast<unsigned long long>(m.AllocationBase);
+        if (!from || from == seen) continue;
+        seen = from;
+        unsigned long long to = from;
+        while (to - from < 0x10000000ull && VirtualQuery(reinterpret_cast<const void*>(to), &m, sizeof(m)) && reinterpret_cast<unsigned long long>(m.AllocationBase) == from)
+            to = reinterpret_cast<unsigned long long>(m.BaseAddress) + m.RegionSize;
+        VmScanRange(from, to, types, out);
+    }
+}
 inline VmHits VmScan(const std::vector<unsigned long long>& types, unsigned long long anchor) {
     static std::atomic<unsigned long long> window{0x280000000ull};
+    {
+        std::vector<unsigned long long> t = types;
+        t.push_back(anchor);
+        VmHits near;
+        VmHeapScan(t, near);
+        if (std::any_of(near.begin(), near.end(), [&](const auto& e) { return e.second == anchor; })) return near;
+    }
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
     std::vector<unsigned long long> all = types;
     if (std::find(all.begin(), all.end(), anchor) == all.end()) all.push_back(anchor);
@@ -1627,7 +1718,7 @@ inline int WardScan(unsigned long long from, unsigned long long to, unsigned lon
                 if (!SnapRead(buf.data(), q, len)) continue;
                 for (size_t i = 0; i + 8 <= len; i += 8) {
                     const unsigned long long w = *reinterpret_cast<unsigned long long*>(&buf[i]);
-                    if ((w & 0xFFFFF) != (mech ? 0x46B20u : 0xC0648u) || !(mech ? MechIs(q + i) : WardIs(q + i))) continue;
+                    if ((w & 0xFFF) != (mech ? 0xB20u : 0x648u) || !(mech ? MechIs(q + i) : WardIs(q + i))) continue;
                     bool have = false;
                     for (int k = 0; k < n; ++k) have |= out[k] == q + i;
                     if (!have && n < max) out[n++] = q + i;
@@ -3783,6 +3874,8 @@ public:
         GiveAllTick();
         { static const int k = CostSlot("GiveAllTick"); CostMark(k); }
         CarWaitTick();
+        SeatTick();
+        OldCarsTick();
         SavesTick();
         { static const int k = CostSlot("SavesTick"); CostMark(k); }
         GcTick();
@@ -3856,7 +3949,7 @@ public:
         FlyTick();
         LimitTick();
         GunOwedTick(GetTickCount64());
-        ItTick(GetTickCount64()), HoldTick(GetTickCount64()), DropTick(GetTickCount64()), FoodTick(GetTickCount64()), BagTick(GetTickCount64()), RmTick(GetTickCount64()), FcLetGo(GetTickCount64()), StudioTick(), SkyTick();
+        ItTick(GetTickCount64()), HoldTick(GetTickCount64()), ToolTick(GetTickCount64()), DropTick(GetTickCount64()), FoodTick(GetTickCount64()), BagTick(GetTickCount64()), RmTick(GetTickCount64()), FcLetGo(GetTickCount64()), StudioTick(), SkyTick();
         ShotsTick();
         { static const int k = CostSlot("ShotsTick"); CostMark(k); }
         if (shotPending_) ShotTick();
@@ -4130,11 +4223,12 @@ public:
             {C::Vehicle, "Customize Vehicle|Vehicle Controls|Engine & sound", {"veh.engine", "veh.keepengine", "veh.alarm", "mny.siren", "veh.mutesiren", "mny.radiomute"}},
             {C::Vehicle, "Customize Vehicle|Extras", {"veh.shuffleseat", "leo8.trattach", "leo8.trdetach", "leo10.air", "leo10.lift", "leo10.water", "veh.notracker", "veh.driveonwater", "veh.own", "veh.warpnearest"}},
             {C::Weapons, "Throw & portals", {"w8.throwgun", "w8.throwkey", "w8.throwback", "w8.portal", "w8.portala", "w8.portalb", "w8.portaloff"}},
-            {C::Spawn, "Place objects", {"obj.editor", "obj.group", "obj.prop", "obj.search", "obj.spawn", "spawn.objectcopy", "obj.grab", "obj.hold", "obj.dist", "obj.height", "obj.turn", "obj.tilt", "obj.lean", "obj.ground", "obj.freeze", "obj.loose", "obj.solid", "obj.alpha", "obj.copy", "obj.delete", "obj.drop", "obj.clearmine"}},
+            {C::Spawn, "Place objects", {"obj.editor", "obj.clearmine"}},
             {C::World, "Particles", {"fx.set", "fx.load", "fx.list", "fx.pick", "fx.search", "fx.size", "fx.once", "fx.feet", "fx.trail", "fx.loop", "fx.clear"}},
             {C::Misc, "Overlay", {"leo8.overlay", "leo8.tunit", "leo28.budget", "leo28.info"}},
             {C::Misc, "ESP and crosshair", {"radar.outline", "esp.hlcolour", "esp.colpolice", "esp.colenemy", "esp.colplayer", "esp.hlstyle", "esp.fill", "radar.pulse", "radar.outlinewho", "misc.pedesp", "leo9.esphp", "leo9.espweapon", "leo9.esprel", "leo9.esprange", "leo9.espmax", "leo9.cross", "leo9.crosscol"}},
             {C::Misc, "Free camera", {"leo.studio", "leo.freezestudio", "leo.studiorain", "leo.freecam", "leo.objects", "leo.freezecam", "leo.hidehud", "leo.freehide", "leo.freespeed", "leo.freeturn", "leo.freefov", "leo.freetilt", "leo.freego"}},
+            {C::Misc, "Bodycam", {"bc.on", "bc.eyes", "bc.ads", "bc.move", "bc.weapon", "bc.car"}},
             {C::Misc, "Screen and sound", {"misc.camshake", "misc.stopshake", "misc.clearfx", "misc.tcstrength", "misc.radionext"}},
             {C::Misc, "Shader debug", {"misc.shaderhud", "misc.shaderreport", "misc.shaderfails"}},
             {C::Misc, "Logging", {"misc.logpos", "misc.logmodel", "misc.character", "misc.probe", "misc.counts"}},
@@ -4157,7 +4251,7 @@ public:
         }
         const char* head = !anyGroup ? nullptr : "More";
         static const char* const kHidden[] = {"story.chapter", "story.logscripts", "story.snapshot", "player.pedsearchmodel", "player.pedinfo", "player.model", "player.playstory", "player.become",
-                                              "player.pedcopylook", "player.pedgoto", "player.pedspawnhere", "player.autoheal", "player.realwardrobe", "player.wardmodel", "player.wardrobeback", "body.search", "body.part", "body.step", "body.apply", "body.remove", "obj.all", "obj.spawnall",
+                                              "player.pedcopylook", "player.pedgoto", "player.pedspawnhere", "player.autoheal", "player.realwardrobe", "player.wardmodel", "player.wardrobeback", "body.search", "body.part", "body.step", "body.apply", "body.remove", "obj.loose", "obj.solid", "obj.alpha",
                                               "player.vitalindex", "player.vitalvalue", "player.nodamage", "player.neverwanted", "player.wantedoff",
                                               "player.stamina", "player.abilitycharge", "player.abilityreset", "player.moverate", "player.fastrun",
                                               "player.entitygravity", "spawn.loadall", "spawn.distance", "spawn.cheatvehicle", "spawn.cheatcar",
@@ -5587,6 +5681,7 @@ private:
     std::uint32_t kwCur_ = 0, kwRestoreCur_ = 0;
     ModelKey kwModel_ = 0;
     std::uint64_t kwAt_ = 0, kwRestoreAt_ = 0;
+    std::size_t kwDone_ = 0; int kwGiven_ = 0, kwAway_ = 0;
     void KeepWeaponsTick() {
         const Feature* f = Find("my.keepweapons");
         if (!f || !f->on || !Valid(ctx_.ped)) return;
@@ -5595,28 +5690,33 @@ private:
         if (!m) return;
         if (kwModel_ && m != kwModel_) {
             kwModel_ = m;
-            if (!kwList_.empty()) kwRestore_ = kwList_, kwRestoreCur_ = kwCur_, kwRestoreAt_ = now + 1200;
+            if (!kwList_.empty()) kwRestore_ = kwList_, kwRestoreCur_ = kwCur_, kwRestoreAt_ = now + 1500, kwDone_ = 0, kwGiven_ = kwAway_ = 0;
             kwAt_ = now + 5000;
             return;
         }
         kwModel_ = m;
         if (kwRestoreAt_ && now >= kwRestoreAt_) {
-            kwRestoreAt_ = 0;
-            int given = 0;
 #ifdef _WIN32
+            if (A::IS_ENTITY_DEAD(ctx_.ped)) { kwRestoreAt_ = now + 1000; return; }
             unsigned long long size = 0;
             unsigned char* base = vicat::TitleBase(&size);
-            for (std::uint32_t h : kwRestore_)
-                if (!A::HAS_PED_GOT_WEAPON(ctx_.ped, h, 0, false)) {
-                    if (base && vicat::GiveWeapon(base, h, 9999) == 1) ++given;
-                    else GiveItem(ctx_.ped, h, 1), ++given;
+            while (kwDone_ < kwRestore_.size()) {
+                const std::uint32_t h = kwRestore_[kwDone_++];
+                if (A::HAS_PED_GOT_WEAPON(ctx_.ped, h, 0, false)) continue;
+                if (base && vicat::GiveWeapon(base, h, 9999) == 1) ++kwGiven_;
+                else if (base && vicat::GiveWeaponFit(base, h, 9999, 3) == 1) ++kwAway_;
+                kwRestoreAt_ = now + 150;
+                return;
                 }
 #endif
-            if (kwRestoreCur_) A::SET_CURRENT_PED_WEAPON(ctx_.ped, kwRestoreCur_, true, 0, false, false, 4);
-            Log("trainer: keep weapons: character changed, " + std::to_string(given) + " of " + std::to_string(kwRestore_.size()) + " weapons given back");
+            kwRestoreAt_ = 0;
+            if (kwRestoreCur_ && A::HAS_PED_GOT_WEAPON(ctx_.ped, kwRestoreCur_, 0, false)) A::SET_CURRENT_PED_WEAPON(ctx_.ped, kwRestoreCur_, true, 0, false, false, 4);
+            Log("trainer: keep weapons: character changed, " + std::to_string(kwGiven_) + " of " + std::to_string(kwRestore_.size()) + " weapons given back, " + std::to_string(kwAway_) + " put away");
             flash_ = "WEAPONS KEPT (" + std::to_string(kwRestore_.size()) + ")", flashUntil_ = now + 2500;
+            kwAt_ = now + 2000;
             return;
         }
+        if (kwRestoreAt_) return;
         if (now < kwAt_) return;
         kwAt_ = now + 2000;
         std::vector<std::uint32_t> have;
@@ -6503,6 +6603,7 @@ private:
 #include "trainer_hotkeys.inc"
 #include "trainer_gunpages.inc"
 #include "trainer_itempages.inc"
+#include "trainer_tools.inc"
 #include "trainer_remove.inc"
 #include "trainer_owned.inc"
 #include "trainer_driving.inc"
@@ -6513,6 +6614,7 @@ private:
 #include "trainer_script.inc"
 #include "trainer_freecam.inc"
 #include "trainer_objedit.inc"
+#include "trainer_dropper.inc"
 #include "trainer_sky.inc"
 #include "trainer_firegun.inc"
 #include "trainer_tips.inc"
@@ -7529,15 +7631,6 @@ private:
             if (mx > 0.0f) A::VI_SET_PED_VITAL(ped, mx, i);
         }
     }
-    static void GiveItem(const Ref& ped, std::uint32_t item, int count) {
-        std::uint64_t b[6] = {};
-        b[2] = item;
-        b[3] = static_cast<std::uint32_t>(count) | (0xFFFFFFFFull << 32);
-        b[4] = 0xE4DF46D5ull << 32;
-        b[5] = 1;
-        std::uint64_t task = A::VI_GIVE_ITEM_TO_PED_ASYNC(ped, b[0], b[1], b[2], b[3], b[4], b[5], 0, kTaskTypeToken);
-        LogTask("item give", item, task);
-    }
     static void LogTask(const char* what, std::uint32_t key, std::uint64_t task) {
         char m[128];
         std::snprintf(m, sizeof(m), "trainer: %s 0x%08X -> task 0x%llX", what, key, static_cast<unsigned long long>(task));
@@ -7647,8 +7740,7 @@ private:
         const bool ok = StandoutDress(car, *so);
         if (!ok) cheatNote_ = "THE GAME DID NOT PUT THE STANDOUT PARTS ON";
         if (FeatOn("veh.spawninside") && Valid(car) && A::DOES_ENTITY_EXIST(car)) {
-            A::CLEAR_PED_TASKS_IMMEDIATELY(c.ped, false, true);
-            A::SET_PED_INTO_VEHICLE(c.ped, car, -1);
+            SeatIn(car);
         }
         if (ok) { flash_ = Lower(so->name); for (char& ch : flash_) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch))); flash_ += " SPAWNED"; flashUntil_ = GetTickCount64() + 2500; }
     }
@@ -7911,7 +8003,7 @@ private:
     }
     bool CarComing(ModelKey model, std::function<void()> go) {
         if (!model || !ModelQuery("IS_MODEL_VALID", model) || !ModelQuery("IS_MODEL_A_VEHICLE", model)) return false;
-        if (ModelQuery("HAS_MODEL_LOADED", model)) { if (carWait_.model == model) carWait_ = CarWait{}; return false; }
+        if (!SeatBusy() && ModelQuery("HAS_MODEL_LOADED", model)) { if (carWait_.model == model) carWait_ = CarWait{}; return false; }
         const std::uint64_t now = GetTickCount64();
         if (carWait_.model != model) {
             carWait_ = CarWait{}; carWait_.model = model; carWait_.from = now; carWait_.ask = now + 1000;
@@ -7928,6 +8020,7 @@ private:
         const ModelKey model = carWait_.model;
         char b[140];
         if (ModelQuery("HAS_MODEL_LOADED", model)) {
+            if (SeatBusy()) return;
             const auto go = std::move(carWait_.go);
             std::snprintf(b, sizeof(b), "trainer: car: 0x%llX loaded after %llu ms", static_cast<unsigned long long>(model), static_cast<unsigned long long>(now - carWait_.from)); Log(b);
             carWait_ = CarWait{};
@@ -7946,6 +8039,42 @@ private:
         if (now >= carWait_.ask) carWait_.ask = now + 1000, shvi::invoke<void>(shvi::sdk::EngineHash("REQUEST_MODEL"), model, false);
         if (!carWait_.told && now > carWait_.from + 3000) carWait_.told = true, cheatNote_ = "THIS CAR IS STILL LOADING, IT COMES BY ITSELF";
     }
+    static inline bool cheatPreview_ = false;
+    Ref spawnedLast_{};
+    struct { Ref car{}; std::uint64_t at = 0, end = 0; } seat_;
+    std::uint64_t seatedAt_ = 0;
+    bool SeatBusy() const { return seat_.at || GetTickCount64() < seatedAt_ + 900; }
+    static void SitIn(const Ref& ped, const Ref& car, int seat) { A::TASK_WARP_PED_INTO_VEHICLE(ped, car, seat); }
+    void SeatIn(const Ref& car) { const std::uint64_t now = GetTickCount64(); seat_ = {}, seat_.car = car, seat_.at = now + 700, seat_.end = now + 8000; }
+    std::vector<std::pair<Ref, std::uint64_t>> oldCars_;
+    void OldCarGoes(const Ref& car) { oldCars_.push_back({car, GetTickCount64() + 2000}); }
+    void OldCarsTick() {
+        const std::uint64_t now = GetTickCount64();
+        for (std::size_t i = 0; i < oldCars_.size(); ++i) {
+            auto& o = oldCars_[i];
+            if (!Valid(o.first) || !A::DOES_ENTITY_EXIST(o.first)) { oldCars_.erase(oldCars_.begin() + static_cast<std::ptrdiff_t>(i)); return; }
+            if (SeatBusy() || (ctx_.inVehicle && Same(ctx_.veh, o.first))) { o.second = now + 2000; continue; }
+            if (now < o.second || delCar_.at) continue;
+            const Ref car = o.first;
+            oldCars_.erase(oldCars_.begin() + static_cast<std::ptrdiff_t>(i));
+            DelCar(car), delCar_.quiet = true;
+            return;
+        }
+    }
+    void SeatTick() {
+        const std::uint64_t now = GetTickCount64();
+        if (!seat_.at || now < seat_.at) return;
+        const bool in = ctx_.inVehicle && Same(ctx_.veh, seat_.car);
+        if (in || now > seat_.end || !Valid(ctx_.ped) || !Valid(seat_.car) || !A::DOES_ENTITY_EXIST(seat_.car) || A::IS_ENTITY_DEAD(ctx_.ped)) {
+            Log(in ? "trainer: spawn inside: you are in the new car" : "trainer: spawn inside: not put in the new car");
+            seat_ = {}, seatedAt_ = now;
+            return;
+        }
+        if (svCar_.stage && Same(svCar_.car, seat_.car) && now + 4500 < seat_.end) return;
+        seat_.at = now + 1500;
+        if (!A::IS_VEHICLE_SEAT_FREE(seat_.car, -1)) return;
+        SitIn(ctx_.ped, seat_.car, -1);
+    }
     static bool CheatSpawnVehicle(ModelKey model, bool keepPrevious) {
 #ifdef _WIN32
         if (keepPrevious) {
@@ -7954,6 +8083,7 @@ private:
             if (b && sz > 0x6A93234ull) *reinterpret_cast<volatile std::uint32_t*>(b + 0x6A93230) |= 0x1FFFFu;
         }
 #endif
+        cheatPreview_ = false;
         return CheatSpawnVehicle(model);
     }
 #ifdef _WIN32
@@ -8011,7 +8141,7 @@ private:
 #endif
     }
     bool FeatOn(const char* id) { const Feature* f = Find(id); return f && f->on; }
-    bool SpawnKeepPrevious() { return !FeatOn("veh.delprev"); }
+    bool SpawnKeepPrevious() { return true; }
     std::vector<Ref> preSpawnVeh_;
     void SnapshotPreSpawn(Ctx& c) {
         preSpawnVeh_.clear();
@@ -8028,9 +8158,7 @@ private:
                 if (!existed) { target = v; break; }
             }
             if (Valid(target) && A::DOES_ENTITY_EXIST(target)) {
-                A::CLEAR_PED_TASKS_IMMEDIATELY(c.ped, false, true);
-                A::SET_PED_INTO_VEHICLE(c.ped, target, -1);
-                Log("trainer: spawn inside: warped into the newly spawned vehicle");
+                SeatIn(target);
                 return;
             }
         }
@@ -9506,17 +9634,6 @@ public:
             ++listVersion;
         }
     }
-    int GiveWeaponNative(Ref ped, unsigned hash, int ammo, bool equip) {
-        if (!Valid(ped) || !hash) return -1;
-        if (!shvi::native_exists("VI_GIVE_ITEM_TO_PED_ASYNC")) return -2;
-        std::uint64_t guid = 0;
-        const std::uint64_t cell2 = static_cast<std::uint64_t>(hash);
-        const std::uint64_t cell3 = static_cast<std::uint64_t>(ammo > 0 ? ammo : 9999) << 32;
-        const std::uint64_t cell4 = (equip ? 1ull : 0ull) | (static_cast<std::uint64_t>(0xE5191663u) << 32);
-        const std::uint64_t* r = RawNative("VI_GIVE_ITEM_TO_PED_ASYNC",
-            {ped.lo, ped.hi, cell2, cell3, cell4, 0ull, 0ull, 0ull, reinterpret_cast<std::uint64_t>(&guid), 0ull});
-        return (r && (r[0] != 0 || guid != 0)) ? 1 : 0;
-    }
     int GiveWeaponItemSync(Ref ped, unsigned hash, unsigned long long* outRaw, int* outCombo) {
         if (outRaw) *outRaw = 0; if (outCombo) *outCombo = -1;
         if (!Valid(ped) || !hash) return -1;
@@ -10268,13 +10385,6 @@ public:
     int propGroup_ = -1, scenGroup_ = -1;
     std::vector<unsigned> scenShown_;
     void ListsTick() {
-        if (Feature *g = Find("obj.group"), *f = Find("obj.prop"); g && f && g->i != propGroup_) {
-            propGroup_ = g->i;
-            props_.clear(), f->options.clear();
-            for (const auto& q : kPropsAll) if (q.group == propGroup_) props_.push_back(q.name), f->options.emplace_back(q.name);
-            f->i = 0;
-            ++listVersion;
-        }
         if (Feature *g = Find("leo.scengroup"), *f = Find("leo.scen"); g && f && g->i != scenGroup_) {
             scenGroup_ = g->i;
             scenShown_.clear(), f->options.clear();
@@ -10307,13 +10417,13 @@ public:
         unsigned cap = 0;
         const int used = PoolUsed(kind == SHVI_ENTITY_PED ? mny_rva::ped_pool : kind == SHVI_ENTITY_VEHICLE ? mny_rva::vehicle_pool : mny_rva::object_pool, &cap);
         if (used < 0) return true;
-        const int keep = kind == SHVI_ENTITY_VEHICLE ? 3 : static_cast<int>(cap / 10);
+        const int keep = kind == SHVI_ENTITY_VEHICLE ? 4 : static_cast<int>(cap / 10);
         if (static_cast<int>(cap) - used > keep) return true;
         if (kind == SHVI_ENTITY_VEHICLE) {
             int now = used, i = 0;
             for (; i < 1200 && now >= 0 && static_cast<int>(cap) - now <= keep; ++i) { WaitDrawn(); now = PoolUsed(mny_rva::vehicle_pool, &cap); }
             Log("trainer: spawn: " + std::to_string(used) + " vehicle places taken, waited " + std::to_string(i) + " frames, now " + std::to_string(now));
-            if (now < 0 || static_cast<int>(cap) - now > 0) return true;
+            if (now < 0 || static_cast<int>(cap) - now > keep) return true;
         }
         const char* what = kind == SHVI_ENTITY_PED ? "PEOPLE" : kind == SHVI_ENTITY_VEHICLE ? "VEHICLES" : "OBJECTS";
         cheatNote_ = std::string("THE GAME IS FULL OF ") + what + ", CLEAR SOME FIRST";
@@ -10348,7 +10458,7 @@ public:
         if (ModelQuery("HAS_MODEL_LOADED", propWait_) || GetTickCount64() + 16000 > propUntil_) {
             objForce_ = ModelQuery("HAS_MODEL_LOADED", propWait_) ? 0 : propWait_;
             if (objForce_) Log("trainer: object: not loaded after 4 s, the game's own maker loads it");
-            const ModelKey k = propWait_; propWait_ = 0; grab_ = Ref{}; const Vec3 near1 = Add(A::GET_ENTITY_COORDS(ctx_.ped, true), Mul(A::GET_ENTITY_FORWARD_VECTOR(ctx_.ped), 0.9f)); const Vec3 aim = oe_.aim; SpawnObject(ctx_, k, hold_.stage == 1 && hold_.model == k ? &near1 : oe_.want == k && OeOn() ? &aim : nullptr); }
+            const ModelKey k = propWait_; propWait_ = 0; grab_ = Ref{}; const Vec3 near1 = Add(A::GET_ENTITY_COORDS(ctx_.ped, true), Mul(A::GET_ENTITY_FORWARD_VECTOR(ctx_.ped), 0.9f)); const Vec3 aim = oe_.dropAt; SpawnObject(ctx_, k, hold_.stage == 1 && hold_.model == k ? &near1 : oe_.want == k && OeOn() ? &aim : nullptr); }
         else if (GetTickCount64() > propUntil_) { propWait_ = 0; Log("trainer: object: its model did not load in 20 s"); flash_ = "THAT OBJECT DIDN'T LOAD"; flashUntil_ = GetTickCount64() + 2500; }
         else if (GetTickCount64() - propAsk_ >= 400) {
             propAsk_ = GetTickCount64();
@@ -13135,15 +13245,16 @@ private:
             MechMine(true);
             if (Feature* ap = Find("mech.allparts"); ap && !ap->on) { ap->on = true, mechParts_[0] = true; ap->run(c, *ap); }
             if (Feature* op = Find("mech.offparts"); op && !op->on) { op->on = true, mechParts_[1] = true; op->run(c, *op); }
-            mechTry_ = true;
             if (!mechTripPhase_) mechTimeAt_ = GetTickCount64(), mechRestarts_ = 0, mechRestartAt_ = 0;
+            if (MoPress(c)) return;
+            mechTry_ = true;
             if (Feature* f = Find("mech.find")) f->run(c, *f);
         }).guess = true;
         Toggle(C::Vehicle, "mech.lamps", "Mechanic menu: lamps only where it is dark", {}, Hold::None, [](Ctx&, Feature&) {}).on = true;
         Float(C::Vehicle, "mech.bright", "Mechanic menu brightness (0 = normal)", {}, 0.0f, -3.0f, 3.0f, 0.1f, [](Ctx&, Feature&) {});
         Action(C::Vehicle, "mech.forget", "Debug: forget the mechanic menu, time the next opening", {}, [this](Ctx& c, Feature&) {
             const auto say = [&](const char* s) { flash_ = s, flashUntil_ = GetTickCount64() + 6000; };
-            if (mechTripPhase_ || mechUntil_ || mechRetryAt_ || wardhook::mechHoldSince.load() || wardhook::menuUp.load() || (mechScan_ && mechScan_->load() < 0)) { say("CLOSE THE MECHANIC MENU FIRST, THEN TRY AGAIN"); return; }
+            if (moStage_ || mechTripPhase_ || mechUntil_ || mechRetryAt_ || wardhook::mechHoldSince.load() || wardhook::menuUp.load() || (mechScan_ && mechScan_->load() < 0)) { say("CLOSE THE MECHANIC MENU FIRST, THEN TRY AGAIN"); return; }
             mechWatch_ = 0, mechAgainAt_ = 0, mechHereTries_ = 0, mechScan_.reset();
             mechTabWin_ = 0;
             for (const char* id : {"mech.allparts", "mech.offparts"})
@@ -13260,13 +13371,26 @@ private:
             if (mechScan_ && mechScan_->load() < 0) return;
             auto flag = std::make_shared<std::atomic<int>>(-1);
             auto list = std::make_shared<std::vector<unsigned long long>>();
-            mechScan_ = flag, mechFound_ = list;
+            auto info = std::make_shared<MechLook>();
+            mechScan_ = flag, mechFound_ = list, mechLookAt_ = info;
             flash_ = "LOOKING FOR THE MECHANIC MENU...", flashUntil_ = GetTickCount64() + 8000;
             const unsigned long long p08 = ShopProg08();
-            std::thread([flag, list, p08] {
-                if (p08)
-                    for (const auto& e : vicat::VmScan({p08 + 0xC46B20ull}, p08 + kShopKinds[0].cls))
+            std::thread([flag, list, info, p08] {
+                if (p08) {
+                    unsigned long long size = 0, progs[400], shops = 0;
+                    unsigned char* base = vicat::TitleBase(&size);
+                    const unsigned np = base ? vicat::LivePrograms(base, progs, nullptr) : 0;
+                    for (unsigned i = 0; i < np && !shops; ++i) if (vicat::ProgramHash(progs[i]) == 0xE47A9882u) shops = progs[i];
+                    info->shops = shops != 0;
+                    std::vector<unsigned long long> types{p08 + 0xC46B20ull}, of;
+                    if (shops) types.push_back(shops + 0xC65C8ull);
+                    for (const auto& e : vicat::VmScan(types, p08 + kShopKinds[0].cls)) {
+                        unsigned long long m = 0;
                         if (e.second == p08 + 0xC46B20ull && list->size() < 16 && vicat::MechIs(e.first)) list->push_back(e.first);
+                        else if (shops && e.second == shops + 0xC65C8ull && vicat::SnapRead(&m, e.first + 0x38, 8) && m) of.push_back(m);
+                    }
+                    for (unsigned long long o : *list) if (std::find(of.begin(), of.end(), o) != of.end()) info->owned.push_back(o);
+                }
                 flag->store(static_cast<int>(list->size()));
             }).detach();
         }).guess = true;
@@ -13372,7 +13496,7 @@ private:
         Action(C::Vehicle, "veh.warpnearest", "Enter nearest vehicle", {"SET_PED_INTO_VEHICLE", "GET_ENTITY_COORDS"},
                [](Ctx& c, Feature&) {
                    auto v = Nearby(c, SHVI_ENTITY_VEHICLE, 80.0f, true);
-                   if (!v.empty()) A::SET_PED_INTO_VEHICLE(c.ped, v.front(), -1);
+                   if (!v.empty()) SitIn(c.ped, v.front(), -1);
                });
         Action(C::Vehicle, "veh.explode", "Explode", {"EXPLODE_VEHICLE"}, [none](Ctx& c, Feature&) {
             if (c.inVehicle) A::EXPLODE_VEHICLE(c.veh, true, false, none);
@@ -14195,7 +14319,7 @@ private:
             if (c.inVehicle) A::SET_VEHICLE_INDICATOR_LIGHTS(c.veh, false, f.on);
         }).guess = true;
         Action(C::Teleport, "leo.tpveh", "Into the nearest car", {"GET_ENTITY_COORDS", "SET_PED_INTO_VEHICLE", "IS_VEHICLE_SEAT_FREE"}, [this](Ctx& c, Feature& f) { (void)c; (void)f;
-            for (const Ref& v : LeoNear(c, SHVI_ENTITY_VEHICLE, 30)) if (A::IS_VEHICLE_SEAT_FREE(v, -1)) { A::SET_PED_INTO_VEHICLE(c.ped, v, -1); return; }
+            for (const Ref& v : LeoNear(c, SHVI_ENTITY_VEHICLE, 30)) if (A::IS_VEHICLE_SEAT_FREE(v, -1)) { SitIn(c.ped, v, -1); return; }
         }).guess = true;
         Action(C::Teleport, "leo.tpup", "Up 200 m (use the parachute)", {"GET_ENTITY_COORDS", "SET_ENTITY_COORDS"}, [this](Ctx& c, Feature& f) { (void)c; (void)f;
             Vec3 p = A::GET_ENTITY_COORDS(c.ped, true); p.z += 200.0f; MoveTo(c, p);
@@ -14427,50 +14551,6 @@ private:
         Action(C::Vehicle, "veh.partadd", "Put the part on", {}, [this](Ctx& c, Feature&) { PartSet(c, true); }).guess = true;
         Action(C::Vehicle, "veh.partoff", "Take the part off", {}, [this](Ctx& c, Feature&) { PartSet(c, false); }).guess = true;
         Float(C::Vehicle, "tune.top", "Top speed change (percent)", {"MODIFY_VEHICLE_TOP_SPEED"}, 0.0f, -90.0f, 300.0f, 10.0f, [](Ctx& c, Feature& f) { if (c.inVehicle) A::MODIFY_VEHICLE_TOP_SPEED(c.veh, f.f); }).guess = true;
-        {
-            std::vector<std::string> pg;
-            for (const char* g : kPropGroups) pg.emplace_back(g);
-            ChoiceList(C::Spawn, "obj.group", "1. Kind of object", {}, pg, [](Ctx&, Feature&) {});
-            ChoiceList(C::Spawn, "obj.prop", "2. Object", {}, {"-"}, [](Ctx&, Feature&) {});
-            Action(C::Spawn, "obj.search", "Search objects (type a word, Enter spawns it)", {}, [this](Ctx&, Feature&) {
-                if (Feature* f = Find("obj.all"); f && f->options.size() < 2) {
-                    f->options.clear();
-                    for (const auto& q : kPropsAll) f->options.emplace_back(q.name);
-                }
-                SearchStart("obj.all", "obj.spawnall");
-            });
-            ChoiceList(C::Spawn, "obj.all", "Any object", {}, {"-"}, [](Ctx&, Feature&) {});
-            { Feature& af = Action(C::Spawn, "obj.spawnall", "Spawn the object found", {"REQUEST_MODEL", "GET_ENTITY_COORDS", "GET_ENTITY_FORWARD_VECTOR"}, [this](Ctx&, Feature&) {
-                const Feature* f = Find("obj.all");
-                if (f && f->options.size() > 1 && f->i >= 0 && f->i < static_cast<int>(std::size(kPropsAll))) PropSpawn(kPropsAll[f->i].name);
-            }); af.scriptCall = true; af.guess = true; }
-            Feature& sf = Action(C::Spawn, "obj.spawn", "3. Spawn it ahead of you", {"REQUEST_MODEL", "GET_ENTITY_COORDS", "GET_ENTITY_FORWARD_VECTOR"}, [this](Ctx&, Feature&) {
-                const Feature* f = Find("obj.prop");
-                if (f && f->i >= 0 && f->i < static_cast<int>(props_.size())) PropSpawn(props_[f->i]);
-            });
-            sf.scriptCall = true; sf.guess = true;
-        }
-        Action(C::Spawn, "obj.grab", "Pick the nearest object", {"GET_ENTITY_COORDS"}, [this](Ctx& c, Feature&) { grab_ = Ref{}; if (ObjPick(c)) { flash_ = "OBJECT PICKED"; flashUntil_ = GetTickCount64() + 2000; } }).guess = true;
-        Toggle(C::Spawn, "obj.hold", "Carry it where you look", {"SET_ENTITY_COORDS_NO_OFFSET", "GET_ENTITY_COORDS"}, Hold::Frame, [this](Ctx& c, Feature& f) {
-            if (!f.on || !ObjPick(c)) return;
-            const Vec3 at = Add(Add(A::GET_ENTITY_COORDS(c.ped, true), V(0, 0, 0.6f + Find("obj.height")->f)), Mul(AimDir(), Find("obj.dist")->f));
-            A::SET_ENTITY_COORDS_NO_OFFSET(grab_, at, false, false, false, -1.0f);
-        }).guess = true;
-        Float(C::Spawn, "obj.dist", "Distance (m)", {}, 4.0f, 1.0f, 40.0f, 0.5f, [](Ctx&, Feature&) {});
-        Float(C::Spawn, "obj.height", "Height (m)", {}, 0.0f, -5.0f, 20.0f, 0.1f, [](Ctx&, Feature&) {});
-        Float(C::Spawn, "obj.turn", "Turn (degrees)", {"SET_ENTITY_ROTATION", "GET_ENTITY_ROTATION"}, 0.0f, 0.0f, 360.0f, 5.0f, [this](Ctx&, Feature& f) { OeTurn(2, f.f / kRadToDeg); }).guess = true;
-        Action(C::Spawn, "obj.ground", "Put it on the ground", {"PLACE_OBJECT_ON_GROUND_PROPERLY"}, [this](Ctx& c, Feature&) { if (ObjPick(c)) A::PLACE_OBJECT_ON_GROUND_PROPERLY(grab_, true, true); }).guess = true;
-        Toggle(C::Spawn, "obj.freeze", "Freeze it in place", {"FREEZE_ENTITY_POSITION"}, Hold::None, [this](Ctx& c, Feature& f) { if (ObjPick(c)) FrzSet(grab_, f.on); }).guess = true;
-        Toggle(C::Spawn, "obj.solid", "Walk through it", {"SET_ENTITY_COLLISION"}, Hold::None, [this](Ctx& c, Feature& f) { if (ObjPick(c)) A::SET_ENTITY_COLLISION(grab_, !f.on, true, false); }).guess = true;
-        Int(C::Spawn, "obj.alpha", "See-through (255 = solid)", {"SET_ENTITY_ALPHA"}, 255, 0, 255, 15, [this](Ctx& c, Feature& f) { if (ObjPick(c)) A::SET_ENTITY_ALPHA(grab_, f.i, false); }).guess = true;
-        { Feature& sf = Action(C::Spawn, "obj.copy", "Copy it", {"GET_ENTITY_MODEL"}, [this](Ctx& c, Feature&) { if (ObjPick(c)) OeAnother(ModelOf(grab_), false); }); sf.scriptCall = true; sf.guess = true; }
-        Action(C::Spawn, "obj.delete", "Delete it", {"DELETE_OBJECT"}, [this](Ctx&, Feature&) {
-            if (!Valid(grab_) || !A::DOES_ENTITY_EXIST(grab_)) { flash_ = "PICK AN OBJECT FIRST"; flashUntil_ = GetTickCount64() + 2500; return; }
-            OeRemove(grab_);
-            grab_ = Ref{};
-            Find("obj.hold")->on = false;
-        }).guess = true;
-        Action(C::Spawn, "obj.drop", "Let go of it", {}, [this](Ctx&, Feature&) { grab_ = Ref{}; Find("obj.hold")->on = false; });
         {
             std::vector<std::string> fs;
             for (const auto& q : kFxSets) fs.emplace_back(q.name);
@@ -15540,6 +15620,9 @@ private:
     }
     std::shared_ptr<std::atomic<int>> mechScan_;
     std::shared_ptr<std::vector<unsigned long long>> mechFound_;
+    struct MechLook { std::vector<unsigned long long> owned; bool shops = false; };
+    std::shared_ptr<MechLook> mechLookAt_;
+    std::vector<unsigned long long> mechOld_;
     std::shared_ptr<std::atomic<int>> shopScan_;
     std::shared_ptr<std::vector<unsigned long long>> shopFound_;
     std::vector<unsigned long long> shopEv_;
@@ -15964,6 +16047,8 @@ static const char* DismemberSet(bool on) {
         it->i = 0;
     }
     void ShopOpenStart(int kind) {
+        if (shopOpenKind_ >= 0) { flash_ = "SHOP: ALREADY OPENING ONE", flashUntil_ = GetTickCount64() + 3000; return; }
+        if (SoPress(kind)) return;
         wardhook::shopKind.store(kind);
         {
             const char sex = PlayerRig() == "mr1" ? 'M' : 'F';
@@ -15983,7 +16068,6 @@ static const char* DismemberSet(bool on) {
             wardhook::shopRecGen.fetch_add(1);
             Log(std::string("trainer: shop open: ") + kShopKinds[kind].name + ": " + std::to_string(wardhook::unlockIds.size()) + " options from the game files ready");
         }
-        if (shopOpenKind_ >= 0) { flash_ = "SHOP: ALREADY OPENING ONE", flashUntil_ = GetTickCount64() + 3000; return; }
         if (!Valid(ctx_.ped) || ctx_.inVehicle) { flash_ = "SHOP: BE ON FOOT", flashUntil_ = GetTickCount64() + 3000; return; }
         if (!wardhook::askReady.load()) { flash_ = "SHOP: THE TIMER HOOK IS MISSING", flashUntil_ = GetTickCount64() + 4000; return; }
         shopOpenKind_ = kind, shopOpenUntil_ = GetTickCount64() + 45000, shopOpenNextScan_ = 0, shopOpenWait_ = 0;
@@ -16190,11 +16274,11 @@ static const char* DismemberSet(bool on) {
             if (done > 0 && keep) shopWatchObj_ = shopWatchObj0_ = keep, shopWatchUntil_ = now + 30000;
             if (done <= 0 || !(st & 5)) ShopPlain("it did not open");
             const std::string msg = done == -5 ? std::string(k.name) + ": NOT SET UP BY THE GAME YET (USE THE REAL SHOP ONCE THIS SESSION)" : !done ? std::string(k.name) + ": THE SHOP SCRIPT NEVER RAN THE CALL" : done < 0 ? std::string(k.name) + ": THE CALL FAILED" :
-                                    (st & 1) ? std::string(k.name) + ": OPENING, CLOSE THE MOD MENU" : std::string(k.name) + ": THE GAME SAID NO (see shvi.log)";
+                                    (st & 1) ? std::string() : std::string(k.name) + ": THE GAME SAID NO (see shvi.log)";
             shopOpenKind_ = -1, shopOpenWait_ = 0, shopOScan_.reset();
             wardhook::shopObj.store(keep);
             wardhook::shopFn.store(0);
-            flash_ = msg, flashUntil_ = now + 7000;
+            flash_ = msg, flashUntil_ = msg.empty() ? 0 : now + 7000;
             if (shopFocus_) shopFocusOffAt_ = now + 3000;
             return;
         }
@@ -16603,6 +16687,7 @@ static const char* DismemberSet(bool on) {
     void ShopTestTick() {
         RareTick();
         AutoTestStep();
+        SoTick();
         ShopOpenStep();
         GunShopTick();
         ShopWatchStep();
@@ -16698,8 +16783,35 @@ static const char* DismemberSet(bool on) {
         mechAutoStage_ = 0;
         if (Feature* f = Find("mech.open")) f->run(ctx_, *f);
     }
+    bool MechSortMenus() {
+        mechOld_.erase(std::remove_if(mechOld_.begin(), mechOld_.end(), [](unsigned long long o) { return !vicat::MechIs(o); }), mechOld_.end());
+        if (!mechLookAt_ || mechFound_->empty()) return true;
+        const auto has = [](const std::vector<unsigned long long>& v, unsigned long long o) { return std::find(v.begin(), v.end(), o) != v.end(); };
+        std::vector<unsigned long long> keep;
+        bool open = false;
+        for (unsigned long long o : *mechFound_) {
+            if (has(mechLookAt_->owned, o)) { keep.push_back(o); continue; }
+            unsigned fl = 0;
+            if (vicat::MechIs(o) && vicat::SnapRead(&fl, o + 0x20, 4) && (fl & 5)) open = true;
+            if (!mechLookAt_->shops && !has(mechOld_, o)) {
+                mechOld_.push_back(o);
+                char b[120];
+                std::snprintf(b, sizeof(b), "trainer: mechanic menu %llX belongs to no shop (another mod's, or left over): not used", o);
+                Log(b);
+            }
+            if (mechLookAt_->owned.empty() && !has(mechOld_, o)) keep.push_back(o);
+        }
+        *mechFound_ = keep;
+        return !open || !keep.empty();
+    }
     void MechFindStep() {
         if (!mechScan_ || mechScan_->load() < 0) return;
+        if (!MechSortMenus() && mechTry_ && !mechTripPhase_) {
+            mechScan_.reset(), mechTry_ = false, mechWatch_ = 0;
+            Log("trainer: mechanic open: another mod's mod shop is open, nothing done");
+            flash_ = "MECHANIC: CLOSE THE OTHER MOD SHOP FIRST", flashUntil_ = GetTickCount64() + 5000;
+            return;
+        }
         int live = 0;
         for (unsigned long long o : *mechFound_) {
             unsigned long long v[64] = {};
@@ -17048,7 +17160,15 @@ static const char* DismemberSet(bool on) {
     }
     int mechRestarts_ = 0;
     std::uint64_t mechGroundAt_ = 0, mechRestartAt_ = 0, mechKeepAt_ = 0;
+    std::uint64_t keepRunAt_ = 0;
+    std::int64_t keepClock_ = -1;
     void MechKeepScripts(std::uint64_t now) {
+        if (const std::int64_t t = A::GET_GAME_TIMER(); t != keepClock_) keepClock_ = t, keepRunAt_ = now;
+        if (now > keepRunAt_ + 400) {
+            if (const int n = wardhook::shopDrop ? wardhook::shopDrop() : 0) Log("trainer: mechanic: the game is paused, " + std::to_string(n) + " kept scripts given back");
+            mechKeepAt_ = now + 15000;
+            return;
+        }
         if (now < mechKeepAt_ || !Valid(ctx_.ped) || !wardhook::shopKeep || (!ctx_.inVehicle && !mechTripPhase_)) return;
         static constexpr unsigned kWhat[2] = {0xE47A9882u, 0x9866AF61u};
         static int was[2] = {-1, -1};
@@ -17057,7 +17177,7 @@ static const char* DismemberSet(bool on) {
             const int ok = (RawNative("_0xBB37C9E0E033A2A5", {kWhat[i]})[0] & 0xFF) != 0;
             char said[160] = {}, b[240];
             const bool first = was[i] < 0;
-            if (first || !ok) wardhook::shopKeep(i, kWhat[i], said, sizeof(said));
+            wardhook::shopKeep(i, kWhat[i], said, sizeof(said));
             if (ok != was[i]) std::snprintf(b, sizeof(b), "trainer: mechanic: shop script %08X %s%s%s", kWhat[i], ok ? "is loaded and stays" : first ? "is not loaded yet" : "went away, asked for again", first ? ": " : "", said), Log(b);
             was[i] = ok, all = all && ok;
         }
@@ -17072,7 +17192,7 @@ static const char* DismemberSet(bool on) {
     }
     void MechMineTick(std::uint64_t now) {
         if (!wardhook::mechMine.load()) return;
-        if (mechTry_ || mechTripPhase_ || mechUntil_ || mechRetryAt_ || mechRestartAt_ || mechAgainAt_ || wardhook::mechHoldSince.load() || wardhook::menuUp.load() || (mechScan_ && mechScan_->load() < 0)) mechMineTo_ = now + 4000;
+        if (moStage_ || mechTry_ || mechTripPhase_ || mechUntil_ || mechRetryAt_ || mechRestartAt_ || mechAgainAt_ || wardhook::mechHoldSince.load() || wardhook::menuUp.load() || (mechScan_ && mechScan_->load() < 0)) mechMineTo_ = now + 4000;
         if (now < mechMineTo_) return;
         MechMine(false);
         static constexpr const char* kIds[2] = {"mech.allparts", "mech.offparts"};
@@ -17191,7 +17311,7 @@ static const char* DismemberSet(bool on) {
     }
     static float LampStep(float power, float look) { return look < 40.0f ? std::min(400.0f, power * 1.6f) : look > 64.0f ? std::max(3.0f, power * 0.65f) : power; }
     void MechLampTick(unsigned long long now) {
-        const bool up = wardhook::menuUp.load() != 0, coming = mechTripPhase_ || mechUntil_ || wardhook::mechHoldSince.load();
+        const bool up = wardhook::menuUp.load() != 0 && (!moStage_ || moStage_ == 6), coming = (moStage_ && moStage_ < 6) || mechTripPhase_ || mechUntil_ || wardhook::mechHoldSince.load();
         if (!up && !coming) { lampLook_ = -1.0f, lampNeed_ = lampNow_ = 0.0f, lampTries_ = lampSteps_ = 0, lampUp_ = lampSet_ = false, lampAt_ = 0; if (!lampBusy_) return; }
         const Feature* sw = Find("mech.lamps");
         if (!sw || !sw->on) { lampNow_ = 0.0f, skyhook::lampUntil.store(0); return; }
@@ -17484,6 +17604,11 @@ static const char* DismemberSet(bool on) {
     int mechTabWin_ = 0;
     Vec3 mechCam0_{};
     unsigned long long mechTabAt_ = 0;
+    static bool MechWrongPlace(const MechShop& m) {
+        float p[2];
+        std::memcpy(p, m.place, sizeof(p));
+        return m.id == 0x4AF2946Eu && (std::fabs(p[0] + 1611.9f) > 150.0f || std::fabs(p[1] - 390.0f) > 150.0f);
+    }
     void MechLoad() {
         if (mechLoaded_) return;
         mechLoaded_ = true;
@@ -17502,6 +17627,7 @@ static const char* DismemberSet(bool on) {
                            &m.place[11], &model) == 17)
         {
             m.model = model;
+            if (MechWrongPlace(m)) { Log("trainer: mechanic 4AF2946E: saved at the wrong place, left out"); continue; }
             if (std::none_of(mechShops_.begin(), mechShops_.end(), [&](const MechShop& o) { return o.id == m.id; })) mechShops_.push_back(m);
         }
         std::fclose(f);
@@ -17546,6 +17672,7 @@ static const char* DismemberSet(bool on) {
             }
         }
         MechHoldTick(now);
+        MoTick(now);
         MechLampTick(now);
         MechStillTick(now);
         NpcTick(now);
@@ -17770,16 +17897,17 @@ static const char* DismemberSet(bool on) {
                     Log("trainer: mechanic camera: bay taken from the screen's place");
                 }
                 std::uint32_t e0[10] = {};
-                if (live && A::IS_ENTITY_A_PED(t) && vicat::SnapRead(e0, obj + 8 + 0xE0, sizeof(e0)) && e0[8]) {
+                if (live && !wardhook::mechOwn.load() && A::IS_ENTITY_A_PED(t) && vicat::SnapRead(e0, obj + 8 + 0xE0, sizeof(e0)) && e0[8]) {
                     MechLoad();
                     MechShop m{};
                     m.id = e0[8], m.e0[0] = e0[0], m.e0[1] = e0[1], m.e0[2] = e0[2], m.model = ModelOf(t);
                     std::memcpy(m.place, pl, sizeof(pl));
-                    bool had = false;
-                    for (MechShop& o : mechShops_) if (o.id == m.id) o = m, had = true;
+                    const bool wrong = MechWrongPlace(m);
+                    bool had = wrong;
+                    if (!wrong) for (MechShop& o : mechShops_) if (o.id == m.id) o = m, had = true;
                     if (!had) mechShops_.push_back(m);
-                    MechSave();
-                    std::snprintf(r, sizeof(r), "trainer: mechanic %08X learned (%zu known)", m.id, mechShops_.size());
+                    if (!wrong) MechSave();
+                    std::snprintf(r, sizeof(r), "trainer: mechanic %08X %s (%zu known)", m.id, wrong ? "opened away from its garage, not learned" : "learned", mechShops_.size());
                     Log(r);
                 }
             }
@@ -17802,6 +17930,14 @@ static const char* DismemberSet(bool on) {
                     ++mechHereTries_, mechTripPhase_ = 10, mechTripAt_ = now, mechHereIdle_ = 0, mechUntil_ = 0;
                     mechRetryAt_ = now + 300;
                     flash_ = "MECHANIC: WAITING FOR THE SHOP... (" + std::to_string(mechHereTries_) + " OF 400)", flashUntil_ = now + 3500;
+                    return;
+                }
+                if (d == -3 && !mechTripPhase_ && mechRestarts_ < 2) {
+                    ++mechRestarts_;
+                    if (std::find(mechOld_.begin(), mechOld_.end(), mechWatch_) == mechOld_.end()) mechOld_.push_back(mechWatch_);
+                    mechUntil_ = 0, mechAgainAt_ = 0, mechWatch_ = 0, mechRestartAt_ = now + 100;
+                    Log("trainer: mechanic open: that menu has no shop, making VYNE's own");
+                    flash_ = "MECHANIC: OPENING HERE...", flashUntil_ = now + 3000;
                     return;
                 }
                 if (d != 1 && mechTripPhase_ == 11) {
@@ -17842,7 +17978,7 @@ static const char* DismemberSet(bool on) {
         if (!ctx_.inVehicle && since > 400 && since < 2000) {
             const Vec3 me = A::GET_ENTITY_COORDS(ctx_.ped, true);
             A::SET_ENTITY_COORDS(tpCar_, V(me.x, me.y, me.z + 0.5f), false, false, false, false, -1.0f);
-            A::SET_PED_INTO_VEHICLE(ctx_.ped, tpCar_, tpSeat_);
+            SitIn(ctx_.ped, tpCar_, tpSeat_);
             Log("trainer: teleport left the vehicle behind: moved it here, back in the seat");
             tpCarDone_ = ctx_.nowMs - 2000;
             return;
@@ -17865,13 +18001,13 @@ static const char* DismemberSet(bool on) {
         }
         StartSafeTeleport(c, name, to);
     }
-    void StartSafeTeleport(Ctx& c, const std::string& name, Vec3 to) {
+    void StartSafeTeleport(Ctx& c, const std::string& name, Vec3 to, float facing = -1.0f) {
         if (stp_.phase == 0) stp_.wasGod = Find("player.god") && Find("player.god")->on;
         A::STOP_PLAYER_TELEPORT();
         if (exists_("FREEZE_ENTITY_POSITION")) { A::FREEZE_ENTITY_POSITION(c.ped, false); if (c.inVehicle && Valid(c.veh)) A::FREEZE_ENTITY_POSITION(c.veh, false); }
         InvSet(c.ped, true);
         CarTpStart(c);
-        A::START_PLAYER_TELEPORT(A::GET_PLAYER_INDEX(), to, A::GET_ENTITY_HEADING(c.ped), c.inVehicle, false, false, false, false, false);
+        A::START_PLAYER_TELEPORT(A::GET_PLAYER_INDEX(), to, facing >= 0.0f ? facing : A::GET_ENTITY_HEADING(c.ped), c.inVehicle, false, false, false, false, false);
         stp_.phase = 1, stp_.to = to, stp_.at = ctx_.nowMs, stp_.name = name, stp_.exact = false, stp_.snap = false, stp_.heading = -1.0f;
         char b[200];
         std::snprintf(b, sizeof(b), "trainer: landmark '%s' teleport started (%.1f, %.1f, %.1f)", name.c_str(), to.x, to.y, to.z);
@@ -18478,20 +18614,16 @@ static const char* DismemberSet(bool on) {
         long long total = 0, most = 0, done = 0;
         if (want <= 0) return;
         if (!BuckRead(parts, inv, total)) { WswSay("NO BUCK ME ACCOUNT FOUND", 3500); Log("trainer: BuckMe: no single checking account found, nothing added"); return; }
-        if (parts.empty()) { WswSay("PUT $1 ON BUCK ME AT AN ATM FIRST, THEN PRESS THIS AGAIN", 5000); Log("trainer: BuckMe: the account is empty and its place is not known"); return; }
         unsigned long long size = 0;
         unsigned char* base = vicat::TitleBase(&size);
-        for (const auto& p : parts) {
-            most += p.most;
-            const long long n = std::min(want - done, p.most - p.has);
-            if (n <= 0) continue;
-            unsigned long long parent[2];
-            std::memcpy(parent, p.guid, 16);
-            const int r = vicat::InvAddAt(base, static_cast<int>(inv), 0x7C407083u, parent, p.slot, static_cast<int>(n));
-            char b[150]; std::snprintf(b, sizeof(b), "trainer: BuckMe: %lld into place %08X (%lld of %lld): %s", n, p.slot, p.has, p.most, r == 0 ? "asked" : r == 1 ? "REFUSED" : "not possible"); Log(b);
-            if (r == 0) done += n;
+        for (const auto& p : parts) most += p.most;
+        long long room = 0; unsigned places = 0;
+        done = vicat::BuckPut(base, static_cast<int>(inv), want, room, places);
+        char b[170]; std::snprintf(b, sizeof(b), "trainer: BuckMe: wanted %lld, balance %lld of %lld, the game has %u places with %lld free there, asked for %lld", want, total, most, places, room, done); Log(b);
+        if (done <= 0) {
+            WswSay(done < 0 ? "BUCK ME: NOT POSSIBLE IN THIS GAME VERSION" : room <= 0 ? "BUCK ME IS FULL: " + BuckMoney(total) + " IS THE MOST IT HOLDS NOW" : "THE GAME DID NOT TAKE IT", 4500);
+            return;
         }
-        if (!done) { WswSay(total >= most ? "BUCK ME IS FULL: " + BuckMoney(most) + " IS THE MOST IT HOLDS NOW" : "THE GAME DID NOT TAKE IT", 4500); return; }
         buckWas_ = total, buckAsked_ = done, buckAt_ = GetTickCount64() + 1200;
     }
     void BuckTick(unsigned long long now) {
@@ -18917,7 +19049,10 @@ static const char* DismemberSet(bool on) {
     }
 #include "trainer_animalguns.inc"
 #include "trainer_wave08.inc"
+#include "trainer_bodycam.inc"
 #include "trainer_carguns.inc"
+#include "trainer_mechown.inc"
+#include "trainer_shopown.inc"
     void RemoveWardrobeCopy() {
         if (Valid(wardCopy_) && A::DOES_ENTITY_EXIST(wardCopy_)) {
             Ref r = wardCopy_;
@@ -19249,8 +19384,7 @@ static const char* DismemberSet(bool on) {
     std::shared_ptr<std::vector<unsigned long long>> wardFound_;
     void WardrobeAsk(Ctx& c, bool all) {
         if (mechTripPhase_) { flash_ = "WARDROBE: WAIT UNTIL THE MECHANIC IS CLOSED", flashUntil_ = GetTickCount64() + 5000; return; }
-        if (c.inVehicle) { flash_ = "WARDROBE: GET OUT OF THE VEHICLE FIRST", flashUntil_ = GetTickCount64() + 3000; return; }
-        if (wardTryUntil_) return;
+        if (wardTryUntil_ || SoPress(all ? 3 : 2)) return;
         wardhook::unlockUntil.store(0), wardhook::unlockOn.store(-1);
         if (all) {
             if (garments_.empty() && !LoadGarments()) { garmentScan_ = 0, flash_ = "FINDING THE CLOTHES FIRST, PRESS AGAIN WHEN IT IS DONE", flashUntil_ = GetTickCount64() + 4000; return; }
@@ -19287,7 +19421,7 @@ static const char* DismemberSet(bool on) {
         }
         wardAll_ = all;
         wardTryUntil_ = GetTickCount64() + 60000;
-        flash_ = "WARDROBE: LOOKING FOR THE GAME'S WARDROBE...", flashUntil_ = GetTickCount64() + 4000;
+        flash_ = "OPENING WARDROBE...", flashUntil_ = GetTickCount64() + 2500;
     }
     bool wardAll_ = false;
     unsigned long long wardOpenAt_ = 0;
@@ -19327,6 +19461,7 @@ static const char* DismemberSet(bool on) {
         } else Log("trainer: wardrobe guard: the game refused the switch back");
     }
     void WardrobeTryStep() {
+        wardhook::wardFull.store(wardTryUntil_ || wardWait_ || wardWatchUntil_);
         if (const std::uint32_t at = wardhook::checkAt.load(); at && GetTickCount() > at) { wardhook::checkAt.store(wardAll_ ? GetTickCount() + 15000 : 0); if (wardhook::checkWrite) wardhook::checkWrite(); }
         if (const std::uint32_t u = wardhook::unlockUntil.load(); !u || GetTickCount() >= u) { if (wardhook::report) wardhook::report(); wardhook::unlockOn.store(-1); }
         char b[220];
@@ -19366,8 +19501,8 @@ static const char* DismemberSet(bool on) {
             Log(b);
             if (done == 1) wardLast_ = st, wardWatchUntil_ = GetTickCount64() + 600000, wardOpenAt_ = GetTickCount64();
             flash_ = !done ? "WARDROBE: THE STORY SCRIPT NEVER CALLED" : done < 0 ? "WARDROBE: THE CALL FAILED" :
-                     (st & 1) ? "WARDROBE: OPENING, CLOSE THE MOD MENU" : "WARDROBE: THE GAME SAID NO";
-            flashUntil_ = GetTickCount64() + 7000;
+                     (st & 1) ? "" : "WARDROBE: THE GAME SAID NO";
+            flashUntil_ = done == 1 && (st & 1) ? 0 : GetTickCount64() + 7000;
             return;
         }
         if (!wardTryUntil_) return;
@@ -19825,6 +19960,7 @@ private:
         {"flyspeed", "", "!tp.flyspeed", "flyspeed <1-300>   [how fast fly mode goes]", 2, ""},
         {"freecam", "", "!leo.studio", "freecam   [the game's Photo Studio, once more = close. T = freeze or run, H = its menu, N = menu or camera and lights]", 0, "camera photo studio"},
         {"freecam2", "", "!leo.freecam", "freecam2 [on/off]   [free camera, the game keeps running: W A S D, Space, Ctrl, Shift = fast, Alt = slow, Q E = tilt, H = HUD, T = freeze time, wheel or D-pad = speed. Controller: sticks, RB LB = up down, RT LT = fast slow, D-pad left right = tilt, X = freeze, Y = HUD, B = leave]", 1, "flycam camera drone"},
+        {"bodycam", "", "!bc.on", "bodycam [on/off]   [the view and the weapon move as with a body camera, without lens effects]", 1, "bodycamera bc"},
         {"freezestudio", "", "!leo.freezestudio", "freezestudio [on/off]   [off = the world keeps running in the Photo Studio]", 1, "studiofreeze"},
         {"freezecam", "", "!leo.freezecam", "freezecam [on/off]   [time stands still while Freecam2 is on]", 1, "camfreeze freezetime"},
         {"ownguns", "", "!weapon.ownguns", "ownguns [on/off]   [guns you find become your own, guns from this menu do not]", 1, "keepguns"},
@@ -20984,8 +21120,8 @@ public:
         } else if (Valid(browseEnt_)) {
             if (exists_("FREEZE_ENTITY_POSITION")) A::FREEZE_ENTITY_POSITION(browseEnt_, false);
             if (browse_ == 1) TrkWatch(browseEnt_);
-            if (browse_ == 1 && FeatOn("veh.spawninside")) A::CLEAR_PED_TASKS_IMMEDIATELY(ctx_.ped, false, true), A::SET_PED_INTO_VEHICLE(ctx_.ped, browseEnt_, -1);
-            browseEnt_ = {}, browseModel_ = 0, browseFindUntil_ = 0;
+            if (browse_ == 1 && FeatOn("veh.spawninside")) SeatIn(browseEnt_);
+            browseEnt_ = {}, browseModel_ = 0, browseFindUntil_ = 0, cheatPreview_ = false;
         } else {
             browseEnt_ = {}, browseModel_ = 0, browseFindUntil_ = 0;
         }
@@ -21008,7 +21144,7 @@ public:
             browseStandout_ = browse_ == 1 ? StandoutOf(pick) : nullptr;
             const ModelKey m = browse_ == 1 ? BaseModel(pick) : PedBase(pick);
             browseOld_ = BrowseNear(400.0f);
-            if (browse_ == 1) CheatSpawnVehicle(m, false); else SpawnPed(ctx_, pick);
+            if (browse_ == 1) { CheatSpawnVehicle(m, !cheatPreview_ || ctx_.inVehicle); cheatPreview_ = true; } else SpawnPed(ctx_, pick);
             browseModel_ = m;
             browseFindUntil_ = GetTickCount64() + 8000;
         }

@@ -600,6 +600,24 @@ void DrawItems(const Chain& c, ImDrawList* dl, const Frame& frame, float W, floa
                              ImVec2(it.qx[2] * W, it.qy[2] * H), ImVec2(it.qx[3] * W, it.qy[3] * H), ImVec2(0, 0), ImVec2(1, 0), ImVec2(1, 1), ImVec2(0, 1), col);
             continue;
         }
+        if (it.kind == DrawItem::Kind::Mesh) {
+            if (!it.mesh) continue;
+            const auto& t = it.mesh->tri;
+            const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+            for (std::size_t at = 0; at < t.size(); at += 3000) {
+                const int n = static_cast<int>(t.size() - at < 3000 ? t.size() - at : 3000);
+                dl->PrimReserve(n, n);
+                for (int k = 0; k < n; ++k) {
+                    const MeshCorner& q = t[at + static_cast<std::size_t>(k)];
+                    dl->PrimVtx(ImVec2(q.x * W, q.y * H), uv, Col(q.rgba));
+                }
+            }
+            for (const MeshLine& q : it.mesh->line) {
+                const float thick = q.thick * H / 1080.0f;
+                dl->AddLine(ImVec2(q.x0 * W, q.y0 * H), ImVec2(q.x1 * W, q.y1 * H), Col(q.rgba), thick < 1.0f ? 1.0f : thick);
+            }
+            continue;
+        }
         if (it.kind == DrawItem::Kind::RoundRect) {
             ImVec2 p0(it.x * W, it.y * H), p1((it.x + it.w) * W, (it.y + it.h) * H);
             float r = it.radius * H;
@@ -1097,7 +1115,13 @@ bool FindTargets(Targets* t, std::string* err) {
         t->createForHwnd = Slot(factory, s.fCreateForHwnd);
         t->createForCoreWindow = Slot(factory, s.fCreateForCoreWindow);
         t->createForComposition = Slot(factory, s.fCreateForComposition);
-        if (FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp)))) { *err = "EnumWarpAdapter"; break; }
+        if (FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp)))) {
+            IDXGIAdapter1* card = nullptr;
+            if (FAILED(factory->EnumAdapters1(0, &card))) { *err = "EnumWarpAdapter"; break; }
+            const HRESULT same = card->QueryInterface(IID_PPV_ARGS(&warp));
+            card->Release();
+            if (FAILED(same)) { *err = "EnumAdapters1"; break; }
+        }
         if (FAILED(D3D12CreateDevice(warp, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)))) {
             *err = "D3D12CreateDevice(WARP)";
             break;

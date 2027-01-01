@@ -59,6 +59,7 @@ void DemonSoundsTidy(bool all) {
     for (std::size_t i = demonSounds_.size(); i-- > 0;)
         if (all || now >= demonSounds_[i].second) RawNative("_0x06400395719392FD", {demonSounds_[i].first}), demonSounds_.erase(demonSounds_.begin() + static_cast<std::ptrdiff_t>(i));
 }
+static void TakeIt(const Ref& r, bool a, bool b) { if (FxOwner()) A::SET_ENTITY_AS_MISSION_ENTITY(r, a, b); }
 static bool FxOwner() {
     __try { return mny::Base() && mny::Fn<std::uint64_t(*)()>(0xa54d90)() != 0; } __except (1) { return false; }
 }
@@ -299,31 +300,31 @@ void ClearCars() {
     if (shvi::native_exists("_0xDDC1721536129101")) RawNative("_0xDDC1721536129101", {});
     carsAt_ = GetTickCount64() + 700;
 }
-struct { Ref car{}; std::uint64_t at = 0, end = 0; int tries = 0; } delCar_;
+struct { Ref car{}; std::uint64_t at = 0, end = 0; int tries = 0; bool quiet = false; } delCar_;
 void OutOfCar() {
     if (exists_("_WARP_PED_OUT_OF_VEHICLE") && exists_("CLEAR_PED_TASKS")) A::CLEAR_PED_TASKS(ctx_.ped, true, false), A::_WARP_PED_OUT_OF_VEHICLE(ctx_.ped);
     else if (exists_("CLEAR_PED_TASKS_IMMEDIATELY")) A::CLEAR_PED_TASKS_IMMEDIATELY(ctx_.ped, false, true);
 }
 void DelCar(const Ref& v) {
     if (!Valid(v)) return;
-    delCar_ = {}, delCar_.car = v, delCar_.at = GetTickCount64() + 150, delCar_.end = GetTickCount64() + 5000;
-    if (ctx_.inVehicle && Same(ctx_.veh, v)) OutOfCar();
+    delCar_ = {}, delCar_.car = v, delCar_.at = GetTickCount64() + 150, delCar_.end = GetTickCount64() + 8000;
+    if (ctx_.inVehicle && Same(ctx_.veh, v)) OutOfCar(), delCar_.at += 850;
 }
 void DelCarTick() {
     const std::uint64_t now = GetTickCount64();
     if (!delCar_.at || now < delCar_.at) return;
-    const auto over = [&](const char* log, const char* say) { Log(std::string("trainer: delete vehicle: ") + log + ", tries " + std::to_string(delCar_.tries)); flash_ = say, flashUntil_ = GetTickCount64() + 2500; delCar_ = {}; };
+    const auto over = [&](const char* log, const char* say) { Log(std::string("trainer: delete vehicle: ") + log + ", tries " + std::to_string(delCar_.tries)); if (!delCar_.quiet) flash_ = say, flashUntil_ = GetTickCount64() + 2500; delCar_ = {}; };
     if (!A::DOES_ENTITY_EXIST(delCar_.car)) { over("gone", "VEHICLE DELETED"); return; }
     if (now > delCar_.end) { over(ctx_.inVehicle && Same(ctx_.veh, delCar_.car) ? "still in the seat" : "the game kept it", "THE GAME DID NOT DELETE THIS VEHICLE"); return; }
     if (!Valid(ctx_.ped) || !exists_("SET_ENTITY_AS_MISSION_ENTITY") || !exists_("DELETE_VEHICLE")) return;
     if (ctx_.inVehicle && Same(ctx_.veh, delCar_.car)) {
         OutOfCar();
-        delCar_.at = now + 250;
+        delCar_.at = now + 1000;
         return;
     }
     if (!FxOwner()) return;
     ++delCar_.tries, delCar_.at = now + 300;
-    A::SET_ENTITY_AS_MISSION_ENTITY(delCar_.car, true, true);
+    TakeIt(delCar_.car, true, true);
     alignas(16) Ref v = delCar_.car;
     A::DELETE_VEHICLE(shvi_p2u(&v));
 }
