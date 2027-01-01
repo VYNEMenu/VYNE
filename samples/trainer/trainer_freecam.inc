@@ -125,6 +125,8 @@ void FcLetGo(std::uint64_t now) {
 }
 void FcEnd() {
     if (!fc_.on && !fc_.asked) return;
+    if (Valid(oe_.held)) OePut();
+    if (Feature* oe = Find("obj.editor")) oe->on = false;
     FcListen(false);
     FcPart();
     if (leoCam_ > 0) {
@@ -247,7 +249,8 @@ void FcTick(Ctx& c, Feature& f) {
         if (!std::isfinite(dz) || !std::isfinite(dx)) dz = dx = 0.0f;
     }
     fc_.seen = g;
-    const FcButtons pad = FcPad(now, menu);
+    FcButtons pad = FcPad(now, menu);
+    const bool oeKeys = OeStep(now, menu, &pad, dt);
     if (pad.leave) { f.on = false, FcEnd(); return; }
     float turnZ = 0.0f, turnX = 0.0f;
     {
@@ -262,7 +265,7 @@ void FcTick(Ctx& c, Feature& f) {
                                    fc_.pos.x, fc_.pos.y, fc_.pos.z, fc_.from.x, fc_.from.y, fc_.from.z, r.x, r.y, r.z); Log(b);
     }
     fc_.rot.z = FcWrap(fc_.rot.z + dz * turn), fc_.rot.x = std::clamp(fc_.rot.x + dx * turn, -1.55f, 1.55f);
-    FcSpeed(now, menu);
+    if (!oeKeys) FcSpeed(now, menu); else DpadOff();
     const float roll = (key('E') ? 1.0f : 0.0f) - (key('Q') ? 1.0f : 0.0f) + pad.tilt;
     fc_.tilt = std::clamp(fc_.tilt + roll * dt * 0.8f, -1.57f, 1.57f);
     if (key('R') || pad.flat) fc_.tilt = 0.0f;
@@ -346,16 +349,17 @@ void FcAfter(std::uint64_t now) {
     if (fcWalkTry_ == 2 && exists_("CLEAR_PED_TASKS_IMMEDIATELY")) A::CLEAR_PED_TASKS_IMMEDIATELY(ctx_.ped, false, true);
     FcBlock(true);
 }
-struct StudioIceState { bool key = false, hold = false; Ref held{}, who{}; std::uint64_t task = 0; int said = -1; } si_;
-bool StudioPause(bool stop) {
+struct StudioIceState { bool key = false, hold = false, ran = false, ours = false; Ref held{}, who{}; std::uint64_t task = 0; int said = -1; } si_;
+bool StudioPause(bool stop, bool again) {
     static unsigned char* base = nullptr;
     static int ok = 0;
     if (!ok) {
         unsigned long long size = 0;
         base = vicat::TitleBase(&size);
         static constexpr unsigned char kSet[7] = {0x08, 0x0D, 0xE2, 0xF8, 0x21, 0x05, 0xC3}, kOff[9] = {0xF6, 0xD1, 0x20, 0x0D, 0xD0, 0xF8, 0x21, 0x05, 0xC3}, kLock[8] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53}, kFree[8] = {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10, 0x75, 0x2A},
-                                       kRead[7] = {0x80, 0x3D, 0xD1, 0xAB, 0x4C, 0x02, 0x00};
-        ok = base && size > 0x07453F00u && !std::memcmp(base + 0x02226990u, kSet, 7) && !std::memcmp(base + 0x022269A0u, kOff, 9) && !std::memcmp(base + 0x4B40u, kLock, 8) && !std::memcmp(base + 0x04D9DAB0u, kFree, 8) &&
+                                       kRead[7] = {0x80, 0x3D, 0xD1, 0xAB, 0x4C, 0x02, 0x00},
+                                       kStop[15] = {0xC6, 0x05, 0x23, 0xF8, 0x21, 0x05, 0x01, 0xC6, 0x05, 0x1D, 0xF8, 0x21, 0x05, 0x00, 0xC3}, kGo[15] = {0xC6, 0x05, 0x13, 0xF8, 0x21, 0x05, 0x00, 0xC6, 0x05, 0x0D, 0xF8, 0x21, 0x05, 0x01, 0xC3};
+        ok = base && size > 0x0ABBE300u && !std::memcmp(base + 0x02226A50u, kStop, 15) && !std::memcmp(base + 0x02226A60u, kGo, 15) && !std::memcmp(base + 0x02226990u, kSet, 7) && !std::memcmp(base + 0x022269A0u, kOff, 9) && !std::memcmp(base + 0x4B40u, kLock, 8) && !std::memcmp(base + 0x04D9DAB0u, kFree, 8) &&
              !std::memcmp(base + 0x04F7B6A0u, kRead, 7) ? 1 : -1;
         if (ok < 0) Log("trainer: photo studio: another build of the game, its time can't be let go");
     }
@@ -366,7 +370,10 @@ bool StudioPause(bool stop) {
     const bool is = (*reinterpret_cast<volatile unsigned char*>(base + 0x07446278u) & 1) != 0, can = asked > 0;
     if (can && is != stop) reinterpret_cast<void (*)(unsigned char)>(base + (stop ? 0x02226990u : 0x022269A0u))(1);
     reinterpret_cast<void (*)(void*)>(base + 0x04D9DAB0u)(lock);
-    return can;
+    const bool menu = *reinterpret_cast<volatile unsigned char*>(base + 0x0ABBE2E0u) != 0;
+    if (!stop && menu) reinterpret_cast<void (*)()>(base + 0x02226A60u)(), si_.ours = false;
+    if (stop && again && !menu && !can) reinterpret_cast<void (*)()>(base + 0x02226A50u)(), si_.ours = true;
+    return true;
 }
 void StudioIce(std::uint64_t now) {
     StudioIceState& s = si_;
@@ -377,6 +384,7 @@ void StudioIce(std::uint64_t now) {
     s.key = key;
     if (!open) {
         s.said = -1;
+        if (s.ours && !StudioOn()) StudioPause(false, false);
         if (s.hold && !StudioOn()) {
             fcRestWho_ = s.held, fcRestPed_ = s.task ? s.who : Ref{}, fcRest_ = phFocus_ ? now + 500 : 1;
             s = StudioIceState{};
@@ -384,7 +392,9 @@ void StudioIce(std::uint64_t now) {
         return;
     }
     const bool run = f && !f->on;
-    const bool did = StudioPause(!run);
+    if (const Feature* rain = Find("leo.studiorain"); !run && rain && rain->on) skyhook::rainUntil.store(now + 700);
+    const bool did = StudioPause(!run, s.ran && !wardhook::phClose.load());
+    s.ran = run;
     if (s.said != static_cast<int>(run)) {
         s.said = run;
         Log(!did ? "trainer: photo studio: the game's time could not be changed" : run ? "trainer: photo studio: time runs" : "trainer: photo studio: time stands still");
@@ -399,14 +409,17 @@ void StudioIce(std::uint64_t now) {
     }
     if (run && !s.task && !ctx_.inVehicle && exists_("TASK_STAND_STILL") && exists_("CLEAR_PED_TASKS") && !(exists_("IS_PED_SWIMMING") && A::IS_PED_SWIMMING(ctx_.ped)) && !(exists_("IS_ENTITY_IN_AIR") && A::IS_ENTITY_IN_AIR(ctx_.ped)))
         A::TASK_STAND_STILL(ctx_.ped, -1), s.task = now;
-    static std::vector<std::uint32_t> off;
+    if (!run) return;
+    static std::vector<std::uint32_t> off, act;
     if (off.empty())
         for (const char* n : kAllInputNames) {
-            bool keep = false;
+            bool keep = false, does = false;
             for (const char* k : {"LOOK", "FRONTEND", "CURSOR", "GAME_MENU", "CAMERA", "PHOTO"}) keep = keep || std::strstr(n, k);
+            for (const char* k : {"ATTACK", "MELEE", "JUMP", "SPRINT", "COVER", "RELOAD", "DUCK", "WEAPON", "_VEH_", "INPUT_ENTER", "PHONE", "INPUT_AIM"}) does = does || std::strstr(n, k);
             if (!keep) off.push_back(HashName32(n));
+            if (!keep && does) act.push_back(HashName32(n));
         }
-    for (const std::uint32_t k : off) A::DISABLE_CONTROL_ACTION(0, k, false);
+    for (const std::uint32_t k : wardhook::phShown.load() ? act : off) A::DISABLE_CONTROL_ACTION(0, k, false);
 }
 std::uint64_t phFocusAt_ = 0;
 void StudioTick() {
@@ -449,11 +462,13 @@ void FcFeatures() {
         phNext_ = GetTickCount64() + 6000;
     });
     Toggle(C::Misc, "leo.freezestudio", "Freeze time in the Photo Studio", {"FREEZE_ENTITY_POSITION"}, Hold::None, [](Ctx&, Feature&) {}).on = true;
+    Toggle(C::Misc, "leo.studiorain", "Rain keeps falling while time is frozen", {"FREEZE_ENTITY_POSITION"}, Hold::None, [](Ctx&, Feature&) {}).on = true;
     Toggle(C::Misc, "leo.freecam", "Freecam2", {"CREATE_CAMERA", "SET_CAM_ACTIVE", "SET_CAM_COORD", "SET_CAM_ROT", "RENDER_SCRIPT_CAMS", "DESTROY_CAM", "DOES_CAM_EXIST", "FREEZE_ENTITY_POSITION"}, Hold::Frame,
            [this](Ctx& c, Feature& f) { FcTick(c, f); }).guess = true;
     Toggle(C::Misc, "leo.freezecam", "Freeze time in Freecam2", {"SET_TIME_SCALE"}, Hold::None, [](Ctx&, Feature&) {});
     Toggle(C::Misc, "leo.hidehud", "Hide the HUD", {}, Hold::None, [](Ctx&, Feature& f) { hudhide::want.store(f.on); });
     Toggle(C::Misc, "leo.freehide", "Hide my character in Freecam2", {"SET_ENTITY_VISIBLE"}, Hold::None, [](Ctx&, Feature&) {});
+    OeFeatures();
     Float(C::Misc, "leo.freespeed", "Camera speed (m/s)", {}, 15.0f, 1.0f, 120.0f, 1.0f, [](Ctx&, Feature&) {});
     Float(C::Misc, "leo.freeturn", "Camera mouse speed", {}, 1.0f, 0.2f, 3.0f, 0.1f, [](Ctx&, Feature&) {});
     Float(C::Misc, "leo.freefov", "Camera zoom (50 = normal)", {}, 50.0f, 10.0f, 110.0f, 5.0f, [](Ctx&, Feature&) {});

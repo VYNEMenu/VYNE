@@ -796,7 +796,7 @@ end)
 | Name | What it is | Kind |
 |---|---|---|
 | `tp.autowaypoint` | Auto teleport to waypoint | Switch |
-| `tp.automarker` | Auto teleport to mission marker | Switch |
+| `tp.automarker` | Auto teleport to mission or race marker | Switch |
 | `teleport.tosecond` | Teleport to the second character | Button |
 | `tp.clearwaypoint` | Remove map waypoint | Button |
 | `tp.step` | Step (m) | Number |
@@ -900,6 +900,7 @@ end)
 
 | Name | What it is | Kind |
 |---|---|---|
+| `obj.editor` | Place and edit objects in Freecam2 | Switch |
 | `obj.group` | 1. Kind of object | List |
 | `obj.prop` | 2. Object | List |
 | `obj.search` | Search objects (type a word, Enter spawns it) | Button |
@@ -910,6 +911,8 @@ end)
 | `obj.dist` | Distance (m) | Number |
 | `obj.height` | Height (m) | Number |
 | `obj.turn` | Turn (degrees) | Number |
+| `obj.tilt` | Tilt forward (degrees) | Number |
+| `obj.lean` | Tilt sideways (degrees) | Number |
 | `obj.ground` | Put it on the ground | Button |
 | `obj.freeze` | Freeze it in place | Switch |
 | `obj.solid` | Walk through it | Switch |
@@ -917,6 +920,8 @@ end)
 | `obj.copy` | Copy it | Button |
 | `obj.delete` | Delete it | Button |
 | `obj.drop` | Let go of it | Button |
+| `obj.loose` | Placed objects can fall and be pushed | Switch |
+| `obj.clearmine` | Remove every object I placed | Button |
 
 ### World
 

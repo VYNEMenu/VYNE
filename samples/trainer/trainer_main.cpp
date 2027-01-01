@@ -3877,6 +3877,10 @@ static int ShopScriptRequest(char* said, unsigned n, unsigned hash = 0x9866AF61u
         return 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) { std::snprintf(said, n, "script load request crashed (caught)"); return 0; }
 }
+static int ShopKeep(int slot, unsigned hash, char* said, unsigned n) {
+    static volatile long held[2] = {};
+    return slot >= 0 && slot < 2 ? ShopScriptRequest(said, n, hash, &held[slot]) : 0;
+}
 static int ShopStartHere(char* said, unsigned n) {
     if (!g_ssOrig) { std::snprintf(said, n, "start hook not on"); return 0; }
     if (const unsigned long long at = wardhook::shopStartedAt.load()) {
@@ -4810,6 +4814,46 @@ void MechLight(float* v, unsigned char* base) {
     back(753, 797), back(805, 813);
     for (int i : {5, 75, 76, 286, 391, 648, 699, 700, 701, 1075, 1097, 1098, 1100, 1101, 1136, 1137, 1139, 1141}) back(i, i);
     v[795] += skyhook::mechAdd.load(std::memory_order_relaxed) * mix;
+}
+void (*g_rainOrig)(unsigned char*) = nullptr;
+volatile float* g_rainSpeed = nullptr;
+void RainDraw(unsigned char* job) {
+    static LARGE_INTEGER last{}, freq{};
+    const bool on = skyhook::rainUntil.load(std::memory_order_relaxed) > GetTickCount64();
+    LARGE_INTEGER t{};
+    QueryPerformanceCounter(&t);
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq), last = t;
+    const float real = static_cast<float>(static_cast<double>(t.QuadPart - last.QuadPart) / static_cast<double>(freq.QuadPart));
+    last = t;
+    *g_rainSpeed = on ? 1.0f : 0.0f;
+    if (float* dt = reinterpret_cast<float*>(job + 0xEB0); on && !(*dt > 0.0001f)) *dt = real > 0.05f ? 0.05f : real > 0.0f ? real : 0.0f;
+    g_rainOrig(job);
+}
+bool RainHook(unsigned char* base, unsigned long long size) {
+    static constexpr unsigned char kDraw[7] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20}, kTime[8] = {0xC5, 0xFA, 0x10, 0x86, 0xB0, 0x0E, 0x00, 0x00}, kZero[9] = {0xC5, 0xF8, 0x57, 0xC0, 0xE9, 0x71, 0xFE, 0xFF, 0xFF},
+                                   kBack[9] = {0xC5, 0xFA, 0x11, 0x84, 0x24, 0xC0, 0x00, 0x00, 0x00};
+    if (size < 0x011A9500u || std::memcmp(base + 0x011A8B30u, kDraw, 7) || std::memcmp(base + 0x011A8BA6u, kTime, 8) || std::memcmp(base + 0x011A9401u, kZero, 9) || std::memcmp(base + 0x011A927Bu, kBack, 9)) return false;
+    unsigned char* cave = nullptr;
+    for (unsigned long long off = (size + 0xFFFF) & ~0xFFFFull; off < 0x60000000ull && !cave; off += 0x10000)
+        cave = static_cast<unsigned char*>(VirtualAlloc(base + off, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    if (!cave) return false;
+    unsigned char c[13] = {0xC5, 0xFA, 0x10, 0x05, 0x38, 0, 0, 0, 0xE9};
+    int r = static_cast<int>(base + 0x011A927Bu - (cave + 13));
+    std::memcpy(c + 9, &r, 4), std::memcpy(cave, c, 13);
+    FlushInstructionCache(GetCurrentProcess(), cave, 13);
+    g_rainSpeed = reinterpret_cast<volatile float*>(cave + 0x40), *g_rainSpeed = 0.0f;
+    if (MH_CreateHook(base + 0x011A8B30u, reinterpret_cast<void*>(&RainDraw), reinterpret_cast<void**>(&g_rainOrig)) != MH_OK) return false;
+    unsigned char* site = base + 0x011A9400u;
+    DWORD old = 0;
+    if (!VirtualProtect(site, 8, PAGE_EXECUTE_READWRITE, &old)) return false;
+    unsigned char q[8];
+    std::memcpy(q, site, 8), q[1] = 0xE9, r = static_cast<int>(cave - (site + 6)), std::memcpy(q + 2, &r, 4);
+    long long v;
+    std::memcpy(&v, q, 8);
+    InterlockedExchange64(reinterpret_cast<volatile long long*>(site), v);
+    VirtualProtect(site, 8, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, 8);
+    return vyhook::On(base + 0x011A8B30u) == MH_OK;
 }
 void SkyFrame() {
     g_skyOrig();
@@ -6996,6 +7040,8 @@ void InstallWardHooks() {
         MH_CreateHook(base + 0x052A9590u, reinterpret_cast<void*>(&SkyFrame), reinterpret_cast<void**>(&g_skyOrig)) == MH_OK && vyhook::On(base + 0x052A9590u) == MH_OK)
         skyhook::ready.store(true);
     shvi::api()->log(skyhook::ready.load() ? "trainer: weather sliders hook: ok" : "trainer: weather sliders hook: FAILED");
+    skyhook::rainReady.store(RainHook(base, size));
+    shvi::api()->log(skyhook::rainReady.load() ? "trainer: photo studio rain: ok" : "trainer: photo studio rain: FAILED, the rain stands still with the time");
     shvi::api()->log(g_studioReady ? "trainer: photo studio hook: ok" : "trainer: photo studio hook: FAILED, its buttons can't be hidden");
     shvi::api()->log(wardhook::askReady.load() ? "trainer: wardrobe timer hook: ok" : "trainer: wardrobe timer hook: FAILED");
     static constexpr unsigned char kColl[14] = {0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x83, 0x79, 0x10, 0x00, 0x48, 0x89, 0xce, 0x78};
@@ -7066,7 +7112,7 @@ void InstallWardHooks() {
             unsigned char* ps = base + 0x029DE990u;
             const bool ss = std::memcmp(ps, kSs, sizeof(kSs)) == 0 && MH_CreateHook(ps, reinterpret_cast<void*>(&ScriptStartDetour), reinterpret_cast<void**>(&g_ssOrig)) == MH_OK &&
                             vyhook::On(ps) == MH_OK;
-            if (ss) wardhook::shopStart = &ShopStartHere, g_ssBase = base, wardhook::dumpShopArg = &DumpShopArg;
+            if (ss) wardhook::shopKeep = &ShopKeep, wardhook::shopStart = &ShopStartHere, g_ssBase = base, wardhook::dumpShopArg = &DumpShopArg;
             wardhook::askRootsLog = &AskRootsLog;
             wardhook::shootAny = &shootany::Set, wardhook::noCombatTag = &shootany::WeaponsAnywhere, wardhook::zoneNow = &shootany::ZoneNow, wardhook::detonateNote = &shootany::DetonateNote;
             wardtabs::Install(base);

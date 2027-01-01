@@ -226,6 +226,8 @@ enum Op : std::uint64_t { kSet = 1, kTimes = 2, kLeast = 3 };
 inline std::atomic<std::uint64_t> want[std::size(kVar)] = {};
 inline std::atomic<float> cloudUp{0.0f}, cloudThick{1.0f}, level[3] = {-1.0f, -1.0f, -1.0f};
 inline std::atomic<bool> any{false}, ready{false};
+inline std::atomic<unsigned long long> rainUntil{0};
+inline std::atomic<bool> rainReady{false};
 inline std::atomic<bool> mechLight{false};
 struct LampSet { float at[9][3]; float power[9]; float reach; int n; };
 inline SRWLOCK lampLock = SRWLOCK_INIT;
@@ -421,6 +423,7 @@ inline std::atomic<unsigned> brainForce{0};
 inline std::atomic<int> brainHooks{0};
 inline std::atomic<unsigned> brainYes{0};
 inline int (*shopStart)(char* said, unsigned n) = nullptr;
+inline int (*shopKeep)(int slot, unsigned hash, char* said, unsigned n) = nullptr;
 inline std::atomic<unsigned long long> shopStartedAt{0};
 inline std::atomic<unsigned> worldshopsTid{0};
 inline std::atomic<unsigned long long> shopArg{0};
@@ -3871,6 +3874,7 @@ public:
         { static const int k = CostSlot("EspTick"); CostMark(k); }
         DvTick(GetTickCount64());
         AutovyTick();
+        FlipTick();
         { static const int k = CostSlot("AutovyTick"); CostMark(k); }
         OutlineTick();
         WorldSend();
@@ -3908,6 +3912,7 @@ public:
         ShapeHoldTick();
         PartsTick();
         PropTick();
+        OeTick(GetTickCount64());
         ListsTick();
         OwnAllTick();
         BrowseTick();
@@ -4125,11 +4130,11 @@ public:
             {C::Vehicle, "Customize Vehicle|Vehicle Controls|Engine & sound", {"veh.engine", "veh.keepengine", "veh.alarm", "mny.siren", "veh.mutesiren", "mny.radiomute"}},
             {C::Vehicle, "Customize Vehicle|Extras", {"veh.shuffleseat", "leo8.trattach", "leo8.trdetach", "leo10.air", "leo10.lift", "leo10.water", "veh.notracker", "veh.driveonwater", "veh.own", "veh.warpnearest"}},
             {C::Weapons, "Throw & portals", {"w8.throwgun", "w8.throwkey", "w8.throwback", "w8.portal", "w8.portala", "w8.portalb", "w8.portaloff"}},
-            {C::Spawn, "Place objects", {"obj.group", "obj.prop", "obj.search", "obj.spawn", "spawn.objectcopy", "obj.grab", "obj.hold", "obj.dist", "obj.height", "obj.turn", "obj.ground", "obj.freeze", "obj.solid", "obj.alpha", "obj.copy", "obj.delete", "obj.drop"}},
+            {C::Spawn, "Place objects", {"obj.editor", "obj.group", "obj.prop", "obj.search", "obj.spawn", "spawn.objectcopy", "obj.grab", "obj.hold", "obj.dist", "obj.height", "obj.turn", "obj.tilt", "obj.lean", "obj.ground", "obj.freeze", "obj.loose", "obj.solid", "obj.alpha", "obj.copy", "obj.delete", "obj.drop", "obj.clearmine"}},
             {C::World, "Particles", {"fx.set", "fx.load", "fx.list", "fx.pick", "fx.search", "fx.size", "fx.once", "fx.feet", "fx.trail", "fx.loop", "fx.clear"}},
             {C::Misc, "Overlay", {"leo8.overlay", "leo8.tunit", "leo28.budget", "leo28.info"}},
             {C::Misc, "ESP and crosshair", {"radar.outline", "esp.hlcolour", "esp.colpolice", "esp.colenemy", "esp.colplayer", "esp.hlstyle", "esp.fill", "radar.pulse", "radar.outlinewho", "misc.pedesp", "leo9.esphp", "leo9.espweapon", "leo9.esprel", "leo9.esprange", "leo9.espmax", "leo9.cross", "leo9.crosscol"}},
-            {C::Misc, "Free camera", {"leo.studio", "leo.freezestudio", "leo.freecam", "leo.freezecam", "leo.hidehud", "leo.freehide", "leo.freespeed", "leo.freeturn", "leo.freefov", "leo.freetilt", "leo.freego"}},
+            {C::Misc, "Free camera", {"leo.studio", "leo.freezestudio", "leo.studiorain", "leo.freecam", "leo.objects", "leo.freezecam", "leo.hidehud", "leo.freehide", "leo.freespeed", "leo.freeturn", "leo.freefov", "leo.freetilt", "leo.freego"}},
             {C::Misc, "Screen and sound", {"misc.camshake", "misc.stopshake", "misc.clearfx", "misc.tcstrength", "misc.radionext"}},
             {C::Misc, "Shader debug", {"misc.shaderhud", "misc.shaderreport", "misc.shaderfails"}},
             {C::Misc, "Logging", {"misc.logpos", "misc.logmodel", "misc.character", "misc.probe", "misc.counts"}},
@@ -6507,6 +6512,7 @@ private:
 #include "trainer_undo263.inc"
 #include "trainer_script.inc"
 #include "trainer_freecam.inc"
+#include "trainer_objedit.inc"
 #include "trainer_sky.inc"
 #include "trainer_firegun.inc"
 #include "trainer_tips.inc"
@@ -7877,6 +7883,32 @@ private:
     static void WaitDrawn() { if (keepDrawn_) keepDrawn_(); shvi::wait(0); }
     struct CarWait { ModelKey model = 0; std::uint64_t from = 0, ask = 0; bool told = false; std::function<void()> go; };
     CarWait carWait_;
+    static inline std::vector<std::pair<ModelKey, std::uint64_t>> carHeld_;
+    static void CarHold(ModelKey model, bool asked) {
+        for (auto& h : carHeld_) if (h.first == model) { h.second = GetTickCount64() + 12000; return; }
+        if (asked) carHeld_.push_back({model, GetTickCount64() + 12000});
+    }
+    void CarLetGo(std::uint64_t now) {
+        for (std::size_t i = 0; i < carHeld_.size(); ++i) {
+            if (now < carHeld_[i].second || carHeld_[i].first == carWait_.model) continue;
+            shvi::invoke<void>(shvi::sdk::EngineHash("SET_MODEL_AS_NO_LONGER_NEEDED"), carHeld_[i].first);
+            carHeld_.erase(carHeld_.begin() + static_cast<std::ptrdiff_t>(i));
+            return;
+        }
+    }
+    static void CarRoomLog() {
+#ifdef _WIN32
+        static int count = 0;
+        unsigned cap = 0;
+        const int used = PoolUsed(mny_rva::vehicle_pool, &cap);
+        MEMORYSTATUSEX m{}; m.dwLength = sizeof(m);
+        GlobalMemoryStatusEx(&m);
+        char b[200];
+        std::snprintf(b, sizeof(b), "trainer: car %d of this session: %d of %u vehicle places taken, %zu models held, memory free %llu of %llu MB, with the page file %llu MB", ++count, used, cap, carHeld_.size(),
+                      m.ullAvailPhys >> 20, m.ullTotalPhys >> 20, m.ullAvailPageFile >> 20);
+        Log(b);
+#endif
+    }
     bool CarComing(ModelKey model, std::function<void()> go) {
         if (!model || !ModelQuery("IS_MODEL_VALID", model) || !ModelQuery("IS_MODEL_A_VEHICLE", model)) return false;
         if (ModelQuery("HAS_MODEL_LOADED", model)) { if (carWait_.model == model) carWait_ = CarWait{}; return false; }
@@ -7884,25 +7916,29 @@ private:
         if (carWait_.model != model) {
             carWait_ = CarWait{}; carWait_.model = model; carWait_.from = now; carWait_.ask = now + 1000;
             shvi::invoke<void>(shvi::sdk::EngineHash("REQUEST_MODEL"), model, false);
+            CarHold(model, true);
         }
         carWait_.go = std::move(go);
         return true;
     }
     void CarWaitTick() {
-        if (!carWait_.model) return;
         const std::uint64_t now = GetTickCount64();
+        CarLetGo(now);
+        if (!carWait_.model) return;
         const ModelKey model = carWait_.model;
         char b[140];
         if (ModelQuery("HAS_MODEL_LOADED", model)) {
             const auto go = std::move(carWait_.go);
             std::snprintf(b, sizeof(b), "trainer: car: 0x%llX loaded after %llu ms", static_cast<unsigned long long>(model), static_cast<unsigned long long>(now - carWait_.from)); Log(b);
             carWait_ = CarWait{};
+            CarHold(model, true);
             if (go) go();
             return;
         }
         if (now > carWait_.from + 60000) {
             std::snprintf(b, sizeof(b), "trainer: car: 0x%llX did not load in 60 s", static_cast<unsigned long long>(model)); Log(b);
             shvi::invoke<void>(shvi::sdk::EngineHash("SET_MODEL_AS_NO_LONGER_NEEDED"), model);
+            std::erase_if(carHeld_, [&](const auto& h) { return h.first == model; });
             carWait_ = CarWait{};
             cheatNote_ = "THIS CAR DID NOT LOAD, TRY AGAIN";
             return;
@@ -7952,6 +7988,7 @@ private:
         if (!SpawnRoom(SHVI_ENTITY_VEHICLE)) return false;
         if (!ModelQuery("HAS_MODEL_LOADED", model)) {
             shvi::invoke<void>(shvi::sdk::EngineHash("REQUEST_MODEL"), model, false);
+            CarHold(model, true);
             std::snprintf(m, sizeof(m), "trainer: cheat spawn: 0x%llX is not loaded yet", static_cast<unsigned long long>(model));
                 Log(m);
             cheatNote_ = "THIS CAR IS STILL LOADING, TRY AGAIN IN A MOMENT";
@@ -7959,6 +7996,8 @@ private:
         }
         std::snprintf(m, sizeof(m), "trainer: cheat spawn: model 0x%llX", static_cast<unsigned long long>(model));
         Log(m);
+        CarHold(model, false);
+        CarRoomLog();
         if (!CheatSpawnCall(base + kRva, model)) {
             bad.push_back(model);
             Log("trainer: cheat spawn: the game's spawner stopped on this model (no model files?); the menu carries on, model skipped from now on");
@@ -10300,13 +10339,16 @@ public:
         Log((std::string("trainer: object: spawning ") + name).c_str());
         propWait_ = k, propUntil_ = GetTickCount64() + 20000, propAsk_ = GetTickCount64();
         shvi::invoke<void>(shvi::sdk::EngineHash("REQUEST_MODEL"), propWait_, false);
+        OeExpect(k, OeOn());
     }
-    ModelKey propWait_ = 0;
+    ModelKey propWait_ = 0, objForce_ = 0;
     unsigned long long propUntil_ = 0, propAsk_ = 0;
     void PropTick() {
         if (!propWait_) return;
-
-        if (ModelQuery("HAS_MODEL_LOADED", propWait_) || (hold_.stage == 1 && GetTickCount64() + 16000 > propUntil_)) { const ModelKey k = propWait_; propWait_ = 0; grab_ = Ref{}; const Vec3 near1 = Add(A::GET_ENTITY_COORDS(ctx_.ped, true), Mul(A::GET_ENTITY_FORWARD_VECTOR(ctx_.ped), 0.9f)); SpawnObject(ctx_, k, hold_.stage == 1 && hold_.model == k ? &near1 : nullptr); }
+        if (ModelQuery("HAS_MODEL_LOADED", propWait_) || GetTickCount64() + 16000 > propUntil_) {
+            objForce_ = ModelQuery("HAS_MODEL_LOADED", propWait_) ? 0 : propWait_;
+            if (objForce_) Log("trainer: object: not loaded after 4 s, the game's own maker loads it");
+            const ModelKey k = propWait_; propWait_ = 0; grab_ = Ref{}; const Vec3 near1 = Add(A::GET_ENTITY_COORDS(ctx_.ped, true), Mul(A::GET_ENTITY_FORWARD_VECTOR(ctx_.ped), 0.9f)); const Vec3 aim = oe_.aim; SpawnObject(ctx_, k, hold_.stage == 1 && hold_.model == k ? &near1 : oe_.want == k && OeOn() ? &aim : nullptr); }
         else if (GetTickCount64() > propUntil_) { propWait_ = 0; Log("trainer: object: its model did not load in 20 s"); flash_ = "THAT OBJECT DIDN'T LOAD"; flashUntil_ = GetTickCount64() + 2500; }
         else if (GetTickCount64() - propAsk_ >= 400) {
             propAsk_ = GetTickCount64();
@@ -10351,7 +10393,7 @@ public:
     }
     void Leo9Cross() {
         leo9Rects_.clear();
-        if (agAim_ && !(hkMenu_ && hkMenu_->IsOpen())) Leo9Dot(0.5f, 0.5f, 0.005f, 0xFFFFFFE0u);
+        if ((agAim_ || OeOn()) && !(hkMenu_ && hkMenu_->IsOpen())) Leo9Dot(0.5f, 0.5f, 0.005f, 0xFFFFFFE0u);
         if (!leo9Range_) {
             leo9Range_ = Find("leo9.esprange"), leo9Max_ = Find("leo9.espmax"), leo9Snap_ = Find("leo9.espsnap"), leo9Hp_ = Find("leo9.esphp");
             leo9Wep_ = Find("leo9.espweapon"), leo9Rel_ = Find("leo9.esprel"), leo9Cross_ = Find("leo9.cross"), leo9Col_ = Find("leo9.crosscol");
@@ -10393,6 +10435,47 @@ public:
         QueryPerformanceCounter(&c);
         return static_cast<double>(c.QuadPart) / static_cast<double>(f.QuadPart);
     }
+    Ref flipCar_{};
+    int flipTry_ = 0;
+    std::uint64_t flipAt_ = 0, flipSince_ = 0;
+    static float FlipUp(Ref v) { const float u = A::GET_ENTITY_UPRIGHT_VALUE(v); return std::isfinite(u) ? u : 1.0f; }
+    Ref FlipWhich(float reach) {
+        if (ctx_.inVehicle && Valid(ctx_.veh)) return ctx_.veh;
+        if (!exists_("GET_PLAYERS_LAST_VEHICLE") || !Valid(ctx_.ped)) return Ref{};
+        const Ref v = static_cast<Ref>(A::GET_PLAYERS_LAST_VEHICLE());
+        return Valid(v) && Dist2(A::GET_ENTITY_COORDS(v, true), A::GET_ENTITY_COORDS(ctx_.ped, true)) < reach * reach ? v : Ref{};
+    }
+    void FlipNow(Ref v) {
+        const bool water = exists_("IS_ENTITY_IN_WATER") && A::IS_ENTITY_IN_WATER(v);
+        if (FlipUp(v) < 0.9f) {
+            const Vec3 fw = A::GET_ENTITY_FORWARD_VECTOR(v), at = A::GET_ENTITY_COORDS(v, true);
+            const float yaw = std::fabs(fw.x) + std::fabs(fw.y) > 0.2f ? std::atan2(-fw.x, fw.y) : 0.0f;
+            A::SET_ENTITY_COORDS_NO_OFFSET(v, V(at.x, at.y, at.z + 0.6f + 0.4f * static_cast<float>(flipTry_)), false, false, false, -1.0f);
+            A::SET_ENTITY_ROTATION(v, V(0.0f, 0.0f, yaw), 2, true);
+        }
+        if (!water) A::SET_VEHICLE_ON_GROUND_PROPERLY(v, true, 0, false);
+        flipCar_ = v, ++flipTry_, flipAt_ = GetTickCount64() + 900;
+    }
+    void FlipTick() {
+        const std::uint64_t n = GetTickCount64();
+        if (flipTry_) {
+            if (n < flipAt_) return;
+            const bool there = Valid(flipCar_), good = there && FlipUp(flipCar_) > 0.5f;
+            if (there && !good && flipTry_ < 5) { FlipNow(flipCar_); return; }
+            char b[96]; std::snprintf(b, sizeof(b), "trainer: flip: %s after %d tries", good ? "on its wheels" : there ? "STILL NOT upright" : "car gone", flipTry_); Log(b);
+            flipTry_ = 0, flipSince_ = 0, flipAt_ = n + (good ? 500 : 4000);
+            return;
+        }
+        static std::uint64_t look = 0;
+        if (n < look || n < flipAt_) return;
+        look = n + 100;
+        const Feature* f = Find("veh.autoflip");
+        if (!f || !f->on || !Valid(ctx_.ped) || A::IS_ENTITY_DEAD(ctx_.ped)) { flipSince_ = 0; return; }
+        const Ref v = FlipWhich(12.0f);
+        if (!Valid(v) || Same(v, grab_) || FlipUp(v) > 0.5f || A::GET_ENTITY_SPEED(v) > 3.0f) { flipSince_ = 0; return; }
+        if (!flipSince_) flipSince_ = n;
+        else if (n > flipSince_ + 700) FlipNow(v);
+    }
     void AutovyTick() {
         if (!ctx_.inVehicle || !Valid(ctx_.veh)) { avVeh_ = Ref{}; return; }
         const Ref v = ctx_.veh;
@@ -10424,16 +10507,10 @@ public:
         const Feature* brk = Find("veh.brakes");
         const Feature* grip = Find("veh.grip");
         const Feature* nitro = Find("veh.nitro");
-        const Feature* flip = Find("veh.autoflip");
         const Feature* pow = Find("veh.power");
         const Feature* lim = Find("veh.nolimit");
         if (pow && pow->f > 1.01f) A::SET_VEHICLE_CHEAT_POWER_INCREASE(v, pow->f);
         if (lim && lim->on) { static unsigned long long at = 0; const auto n = GetTickCount64(); if (n >= at) at = n + 1000, A::SET_VEHICLE_MAX_SPEED(v, 500.0f), A::SET_ENTITY_MAX_SPEED(v, 500.0f); }
-        if (flip && flip->on && A::IS_ENTITY_UPSIDEDOWN(v) && fs < 3.0f) {
-            static unsigned long long at = 0;
-            const auto n = GetTickCount64();
-            if (n >= at) { at = n + 1500; A::SET_VEHICLE_ON_GROUND_PROPERLY(v, true, 0, false); Log("trainer: autovy: car was on its roof: flipped back"); }
-        }
         const bool ground = !A::IS_ENTITY_IN_AIR(v);
         float ax = 0, ay = 0, az = 0;
         const float m = acc ? acc->f : 1.0f, b = brk ? brk->f : 1.0f;
@@ -11480,7 +11557,7 @@ private:
         if (!SpawnRoom(SHVI_ENTITY_OBJECT)) { retry_.active = false; return; }
         const Vec3 p = where ? *where : Ahead(c);
         const bool mine = retry_.active && !retry_.ped && retry_.model == model;
-        if (!ModelQuery("HAS_MODEL_LOADED", model) && (!mine || retry_.attempts < 80)) {
+        if (model != objForce_ && !ModelQuery("HAS_MODEL_LOADED", model) && (!mine || retry_.attempts < 80)) {
             if (!mine || retry_.attempts % 20 == 0) shvi::invoke<void>(shvi::sdk::EngineHash("REQUEST_MODEL"), model, false);
             ScheduleRetry(false, model), retry_.at = p;
             return;
@@ -13059,7 +13136,7 @@ private:
             if (Feature* ap = Find("mech.allparts"); ap && !ap->on) { ap->on = true, mechParts_[0] = true; ap->run(c, *ap); }
             if (Feature* op = Find("mech.offparts"); op && !op->on) { op->on = true, mechParts_[1] = true; op->run(c, *op); }
             mechTry_ = true;
-            if (!mechTripPhase_) mechTimeAt_ = GetTickCount64(), mechRestarts_ = 0, mechRestartAt_ = 0, mechBayForce_ = false;
+            if (!mechTripPhase_) mechTimeAt_ = GetTickCount64(), mechRestarts_ = 0, mechRestartAt_ = 0;
             if (Feature* f = Find("mech.find")) f->run(c, *f);
         }).guess = true;
         Toggle(C::Vehicle, "mech.lamps", "Mechanic menu: lamps only where it is dark", {}, Hold::None, [](Ctx&, Feature&) {}).on = true;
@@ -13236,7 +13313,7 @@ private:
         Float(C::Vehicle, "veh.brakes", "Brakes (x the car's own)", {"SET_ENTITY_VELOCITY"}, 1.0f, 1.0f, 5.0f, 0.5f, [](Ctx&, Feature&) {});
         Toggle(C::Vehicle, "veh.grip", "Super grip (no sliding, a little downforce)", {"SET_ENTITY_VELOCITY"}, Hold::None, [](Ctx&, Feature&) {});
         Toggle(C::Vehicle, "veh.nitro", "Nitro: hold Left Shift or the horn", {"SET_ENTITY_VELOCITY"}, Hold::None, [](Ctx&, Feature&) {});
-        Toggle(C::Vehicle, "veh.autoflip", "Auto flip back onto the wheels", {"IS_ENTITY_UPSIDEDOWN", "SET_VEHICLE_ON_GROUND_PROPERLY"}, Hold::None, [](Ctx&, Feature&) {});
+        Toggle(C::Vehicle, "veh.autoflip", "Auto flip back onto the wheels", {"GET_ENTITY_UPRIGHT_VALUE", "SET_ENTITY_ROTATION", "SET_VEHICLE_ON_GROUND_PROPERLY"}, Hold::None, [](Ctx&, Feature&) {});
         Toggle(C::Vehicle, "veh.nolimit", "No top speed limit", {"SET_VEHICLE_MAX_SPEED"}, Hold::None, [](Ctx&, Feature&) {});
         Action(C::Vehicle, "veh.boost", "Boost now", {"SET_VEHICLE_FORWARD_SPEED"}, [this](Ctx& c, Feature&) {
             Feature* s = Find("veh.boostkmh");
@@ -13248,8 +13325,10 @@ private:
         Action(C::Vehicle, "veh.stop", "Stop dead", {"SET_VEHICLE_FORWARD_SPEED"}, [](Ctx& c, Feature&) {
             if (c.inVehicle) A::SET_VEHICLE_FORWARD_SPEED(c.veh, 0.0f, false);
         });
-        Action(C::Vehicle, "veh.flip", "Set on wheels", {"SET_VEHICLE_ON_GROUND_PROPERLY"}, [](Ctx& c, Feature&) {
-            if (c.inVehicle) A::SET_VEHICLE_ON_GROUND_PROPERLY(c.veh, true, 0, false);
+        Action(C::Vehicle, "veh.flip", "Set on wheels", {"GET_ENTITY_UPRIGHT_VALUE", "SET_ENTITY_ROTATION", "SET_VEHICLE_ON_GROUND_PROPERLY"}, [this](Ctx&, Feature&) {
+            const Ref v = FlipWhich(40.0f);
+            if (!Valid(v)) { flash_ = "NO VEHICLE OF YOURS CLOSE BY", flashUntil_ = GetTickCount64() + 3000; return; }
+            flipTry_ = 0, FlipNow(v);
         });
         ChoiceList(C::Vehicle, "veh.lights", "Lights", {"SET_VEHICLE_LIGHTS"}, {"Normal", "Off", "On", "On (3)"},
                    [](Ctx& c, Feature& f) {
@@ -14071,7 +14150,7 @@ private:
             if (c.inVehicle) { const Vec3 w = A::GET_ENTITY_FORWARD_VECTOR(c.veh); const float s = A::GET_ENTITY_SPEED(c.veh); A::SET_ENTITY_VELOCITY(c.veh, V(w.x * s, w.y * s, 7.0f)); }
         }).guess = true;
         Toggle(C::Vehicle, "leo.autoflip", "Auto flip", {"IS_ENTITY_UPSIDEDOWN", "SET_VEHICLE_ON_GROUND_PROPERLY"}, Hold::Interval, [this](Ctx& c, Feature& f) { (void)c; (void)f;
-            if (f.on && c.inVehicle && A::IS_ENTITY_UPSIDEDOWN(c.veh) && A::GET_ENTITY_SPEED(c.veh) < 4.0f) A::SET_VEHICLE_ON_GROUND_PROPERLY(c.veh, true, 0, false);
+            if (f.on && c.inVehicle && !flipTry_ && A::IS_ENTITY_UPSIDEDOWN(c.veh) && A::GET_ENTITY_SPEED(c.veh) < 4.0f) FlipNow(c.veh);
         }).guess = true;
         Toggle(C::Vehicle, "leo.speedo", "Speedometer", {"GET_ENTITY_SPEED"}, Hold::Interval, [this](Ctx& c, Feature& f) { (void)c; (void)f;
             if (f.on && c.inVehicle) { char b[48]; const float m = A::GET_ENTITY_SPEED(c.veh); std::snprintf(b, sizeof(b), "%d MPH   %d KM/H", static_cast<int>(m * 2.237f), static_cast<int>(m * 3.6f)); flash_ = b, flashUntil_ = GetTickCount64() + 900; }
@@ -14379,16 +14458,15 @@ private:
         }).guess = true;
         Float(C::Spawn, "obj.dist", "Distance (m)", {}, 4.0f, 1.0f, 40.0f, 0.5f, [](Ctx&, Feature&) {});
         Float(C::Spawn, "obj.height", "Height (m)", {}, 0.0f, -5.0f, 20.0f, 0.1f, [](Ctx&, Feature&) {});
-        Float(C::Spawn, "obj.turn", "Turn (degrees)", {"SET_ENTITY_HEADING"}, 0.0f, 0.0f, 360.0f, 5.0f, [this](Ctx& c, Feature& f) { if (ObjPick(c)) A::SET_ENTITY_HEADING(grab_, f.f / kRadToDeg); }).guess = true;
+        Float(C::Spawn, "obj.turn", "Turn (degrees)", {"SET_ENTITY_ROTATION", "GET_ENTITY_ROTATION"}, 0.0f, 0.0f, 360.0f, 5.0f, [this](Ctx&, Feature& f) { OeTurn(2, f.f / kRadToDeg); }).guess = true;
         Action(C::Spawn, "obj.ground", "Put it on the ground", {"PLACE_OBJECT_ON_GROUND_PROPERLY"}, [this](Ctx& c, Feature&) { if (ObjPick(c)) A::PLACE_OBJECT_ON_GROUND_PROPERLY(grab_, true, true); }).guess = true;
         Toggle(C::Spawn, "obj.freeze", "Freeze it in place", {"FREEZE_ENTITY_POSITION"}, Hold::None, [this](Ctx& c, Feature& f) { if (ObjPick(c)) FrzSet(grab_, f.on); }).guess = true;
         Toggle(C::Spawn, "obj.solid", "Walk through it", {"SET_ENTITY_COLLISION"}, Hold::None, [this](Ctx& c, Feature& f) { if (ObjPick(c)) A::SET_ENTITY_COLLISION(grab_, !f.on, true, false); }).guess = true;
         Int(C::Spawn, "obj.alpha", "See-through (255 = solid)", {"SET_ENTITY_ALPHA"}, 255, 0, 255, 15, [this](Ctx& c, Feature& f) { if (ObjPick(c)) A::SET_ENTITY_ALPHA(grab_, f.i, false); }).guess = true;
-        { Feature& sf = Action(C::Spawn, "obj.copy", "Copy it", {"GET_ENTITY_MODEL"}, [this](Ctx& c, Feature&) { if (ObjPick(c) && !SpawnTooSoon()) SpawnObject(c, ModelOf(grab_)); }); sf.scriptCall = true; sf.guess = true; }
+        { Feature& sf = Action(C::Spawn, "obj.copy", "Copy it", {"GET_ENTITY_MODEL"}, [this](Ctx& c, Feature&) { if (ObjPick(c)) OeAnother(ModelOf(grab_), false); }); sf.scriptCall = true; sf.guess = true; }
         Action(C::Spawn, "obj.delete", "Delete it", {"DELETE_OBJECT"}, [this](Ctx&, Feature&) {
             if (!Valid(grab_) || !A::DOES_ENTITY_EXIST(grab_)) { flash_ = "PICK AN OBJECT FIRST"; flashUntil_ = GetTickCount64() + 2500; return; }
-            Ref r = grab_;
-            A::DELETE_OBJECT(shvi_p2u(&r));
+            OeRemove(grab_);
             grab_ = Ref{};
             Find("obj.hold")->on = false;
         }).guess = true;
@@ -16674,7 +16752,6 @@ static const char* DismemberSet(bool on) {
                         wardhook::worldshopsTid.store(0);
                         wardhook::spoofUntil.store(t + 600000);
                         mechTripPhase_ = 10, mechTripAt_ = t, mechHereTries_ = 0;
-                        if (best > 2500.0f || mechBayForce_) MechBayLoad(V(bay[0], bay[1], bay[2]), t);
                         char b0[200];
                         std::snprintf(b0, sizeof(b0), "trainer: mechanic here: telling the shop scripts you are at mechanic %08X (%.0f m away) - opening where you are", shop->id, best);
                         Log(b0);
@@ -16969,17 +17046,22 @@ static const char* DismemberSet(bool on) {
         std::snprintf(b, sizeof(b), "trainer: mechanic: %zu input locks seen, %d removed, player control %s", hs.size(), gone, ctl ? "ON" : "still OFF");
         Log(b);
     }
-    bool mechBayOn_ = false, mechBayForce_ = false;
     int mechRestarts_ = 0;
-    std::uint64_t mechBayUntil_ = 0, mechBayFree_ = 0, mechGroundAt_ = 0, mechRestartAt_ = 0;
-    Ref mechBayVeh_{};
-    void MechBayLoad(const Vec3& bay, std::uint64_t now) {
-        if (!exists_("SET_FOCUS_POS_AND_VEL") || !exists_("CLEAR_FOCUS") || !exists_("FREEZE_ENTITY_POSITION") || !ctx_.inVehicle) return;
-        mechBayVeh_ = ctx_.veh, mechBayFree_ = 0;
-        A::FREEZE_ENTITY_POSITION(mechBayVeh_, true);
-        A::SET_FOCUS_POS_AND_VEL(bay, V(0.0f, 0.0f, 0.0f));
-        mechBayOn_ = true, mechBayUntil_ = now + 40000;
-        Log("trainer: mechanic here: the shop is far away, loading the map round it; your car is held still");
+    std::uint64_t mechGroundAt_ = 0, mechRestartAt_ = 0, mechKeepAt_ = 0;
+    void MechKeepScripts(std::uint64_t now) {
+        if (now < mechKeepAt_ || !Valid(ctx_.ped) || !wardhook::shopKeep || (!ctx_.inVehicle && !mechTripPhase_)) return;
+        static constexpr unsigned kWhat[2] = {0xE47A9882u, 0x9866AF61u};
+        static int was[2] = {-1, -1};
+        bool all = true;
+        for (int i = 0; i < 2; ++i) {
+            const int ok = (RawNative("_0xBB37C9E0E033A2A5", {kWhat[i]})[0] & 0xFF) != 0;
+            char said[160] = {}, b[240];
+            const bool first = was[i] < 0;
+            if (first || !ok) wardhook::shopKeep(i, kWhat[i], said, sizeof(said));
+            if (ok != was[i]) std::snprintf(b, sizeof(b), "trainer: mechanic: shop script %08X %s%s%s", kWhat[i], ok ? "is loaded and stays" : first ? "is not loaded yet" : "went away, asked for again", first ? ": " : "", said), Log(b);
+            was[i] = ok, all = all && ok;
+        }
+        mechKeepAt_ = now + (all ? 15000 : 2000);
     }
     bool mechParts_[2] = {};
     std::uint64_t mechMineTo_ = 0;
@@ -16990,7 +17072,7 @@ static const char* DismemberSet(bool on) {
     }
     void MechMineTick(std::uint64_t now) {
         if (!wardhook::mechMine.load()) return;
-        if (mechTry_ || mechTripPhase_ || mechUntil_ || mechRetryAt_ || mechRestartAt_ || mechAgainAt_ || mechBayOn_ || wardhook::mechHoldSince.load() || wardhook::menuUp.load() || (mechScan_ && mechScan_->load() < 0)) mechMineTo_ = now + 4000;
+        if (mechTry_ || mechTripPhase_ || mechUntil_ || mechRetryAt_ || mechRestartAt_ || mechAgainAt_ || wardhook::mechHoldSince.load() || wardhook::menuUp.load() || (mechScan_ && mechScan_->load() < 0)) mechMineTo_ = now + 4000;
         if (now < mechMineTo_) return;
         MechMine(false);
         static constexpr const char* kIds[2] = {"mech.allparts", "mech.offparts"};
@@ -16998,25 +17080,12 @@ static const char* DismemberSet(bool on) {
     }
     void MechBayTick(std::uint64_t now) {
         MechMineTick(now);
-        if (mechBayOn_) {
-            const bool got = wardhook::mechHoldSince.load() != 0, over = !mechTripPhase_ && !mechRestartAt_;
-            if (got || over || now > mechBayUntil_) {
-                A::CLEAR_FOCUS();
-                mechBayOn_ = false, mechBayFree_ = now + 3000, mechGroundAt_ = now + 2500;
-                Log(got ? "trainer: mechanic here: the shop's event is there, the map is back on you" : over ? "trainer: mechanic here: visit over, the map is back on you" : "trainer: mechanic here: no event in 40 s, the map is back on you");
-            }
-        }
-        if (mechBayFree_ && now > mechBayFree_) {
-            mechBayFree_ = 0;
-            if (!wardhook::mechHoldSince.load() && Valid(mechBayVeh_) && A::DOES_ENTITY_EXIST(mechBayVeh_)) A::FREEZE_ENTITY_POSITION(mechBayVeh_, false);
-            mechBayVeh_ = Ref{};
-        }
+        MechKeepScripts(now);
         if (mechRestartAt_ && now > mechRestartAt_ && !(mechScan_ && mechScan_->load() < 0)) {
             mechRestartAt_ = 0;
             if (!ctx_.inVehicle || mechTripPhase_) return;
-            mechTry_ = true, mechBayForce_ = true;
+            mechTry_ = true;
             if (Feature* f = Find("mech.find")) f->run(ctx_, *f);
-            mechBayForce_ = false;
         }
     }
     void MechHoldEnd(const char* why) {

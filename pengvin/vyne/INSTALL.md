@@ -77,7 +77,7 @@ With two of these on, one press does both. Change the key in one of them.
 
 ## Drawn effects
 
-The glow of Focus vision, the cracks, the portals, the beam and the funnel of the tornado are drawn on your graphics card and laid over the game by PengVIn, with any upscaler. This needs Vulkan 1.3, which PengVIn's own drivers have. Without it they stay off and the rest of VYNE works. `.pengvin/logs/vyne.log` says which: look for `world effects`. They are tested outside the game only, so tell us if something looks wrong.
+The glow of Focus vision, the cracks, the portals, the beam and the funnel of the tornado are drawn on your graphics card in the picture of the game, before the upscaler. With a PengVIn that does not offer that, they are laid over the game. This needs Vulkan 1.3, which PengVIn's own drivers have. Without it they stay off and the rest of VYNE works. `.pengvin/logs/vyne.log` says which: look for `world effects`. Tell us if something looks wrong.
 
 ## Not in this port
 

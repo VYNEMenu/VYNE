@@ -2,7 +2,7 @@
 
 <p align="center"><img src="images/home.png" alt="The VYNE main menu" width="380"></p>
 
-Every feature in VYNE 1.0.6, one page for each category in the menu. For installing and the keys see the [README](../README.md).
+Every feature in VYNE 1.0.7, one page for each category in the menu. For installing and the keys see the [README](../README.md).
 
 | Page | What is in it |
 |---|---|
@@ -11,7 +11,7 @@ Every feature in VYNE 1.0.6, one page for each category in the menu. For install
 | [Player](player.md) | Health, stats, avatar editor, characters, animations, items and wanted level |
 | [Vehicle](vehicle.md) | Driving, cameras, customizing, vehicle spawner and saved cars |
 | [Weapons](weapons.md) | Ammo and damage, weapon spawner, gun shop, gun editor, portals and loadouts |
-| [Teleport](teleport.md) | Waypoint, mission marker, every place, interiors and hidden maps |
+| [Teleport](teleport.md) | Waypoint, mission and race markers, every place, interiors and hidden maps |
 | [Spawn](spawn.md) | Vehicles, people, animals, story characters and objects |
 | [World](world.md) | Traffic, people, pets, tornado, bank vaults and particles |
 | [Weather](weather.md) | Weather, rain, fog, clouds, wind, sea level and colours |

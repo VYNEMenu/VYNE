@@ -5,7 +5,7 @@
 **On this page:** [Teleports](#teleports) · [Quick](#quick) · [Saved locations](#saved-locations) · [Coordinates](#coordinates) · [Interiors](#interiors) · [IPL Menu](#ipl-menu)
 
 - **Teleport to waypoint**: loads the area first, so you don't fall through the world
-- **Teleport to mission marker**
+- **Teleport to mission or race marker**: in a race it takes you to the next checkpoint, in the order of the race. Press it again on the start of a race to go to the next start
 
 ## Teleports
 
@@ -18,7 +18,7 @@ Every place in one list. Enter takes you to the marked one.
 ## Quick
 
 - **Auto teleport to waypoint**
-- **Auto teleport to mission marker**
+- **Auto teleport to mission or race marker**
 - **Teleport to the second character**
 - **Remove map waypoint**
 - **Step**: in metres (1 to 500)

@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.0.7
+
+*New*
+- **Place objects in Freecam2**: put objects down where you look, then move, turn, tilt, copy or remove them. Turn on **Place and edit objects** under Misc > Free camera or Spawn > Place objects. The keys are in the [docs](docs/spawn.md#place-objects).
+- **Mission marker also does races**: the same button takes you to the next checkpoint of a race, in the order of the race, then to the finish. Outside a race it also finds the places where races start. The automatic switch does the same.
+- **Rain keeps falling** in the Photo Studio while time is frozen, with a switch.
+
+*Changed*
+- **Mechanic menu**: the area around you stays loaded when you open it far from a shop.
+- **Objects** that the game has not loaded are loaded by force.
+
+*Fixed*
+- The game could crash after spawning about 4 cars. Cars now give their memory back. If it still happens, send us `shvi.log`.
+- **Set on wheels** and **Auto flip** did not always flip the car. They now check it and try again, and also work on your car after you got out.
+- **No idle camera** did not stop the idle camera.
+- **T** did not start time again in the Photo Studio, and the menu could not be used well there.
+
+*Good to know*
+- Most of this is not tried in the game on every build yet. Tell us in the [issues](https://github.com/VYNEMenu/VYNE/issues) what does not work.
+
+*Linux*
+- Port 1.0.7-pengvin.1 with all of the above. The tornado, the cracks, the orbital strike, the portals and the glow did not show on Linux in 1.0.6: now they are drawn in the game's own picture. This fix was made and tried in the game by a Linux player. They need a graphics card with Vulkan 1.3.
+- **PengVIn:** open Mods > Browse in the launcher and update VYNE there, or run `bash LINUX-ONLY.sh` from the new zip.
+
 ## 1.0.6
 
 *New*

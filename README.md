@@ -1,4 +1,4 @@
-# VYNE v1.0.6
+# VYNE v1.0.7
 
 <p align="center">
   <img src="docs/images/menu.png" alt="VYNE, the story mode toolkit: Main menu, Player, Vehicle, Weapons, Teleport, World and Weather" width="100%">

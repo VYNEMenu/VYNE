@@ -66,8 +66,8 @@ The rows at the bottom of the Vehicle page:
 - **Bouncy car**: your car hops by itself
 - **Car guns**: Army cannon on the roof, Machine gun turret, Rocket turret, Side machine guns, Side rocket pods, Flamethrower, Mine dropper. Pick one in the weapon wheel
 - **Take off all car guns**
-- **Auto flip back onto the wheels**
-- **Set on wheels**
+- **Auto flip back onto the wheels**: on its roof, on its side or leaning, also just after you got out
+- **Set on wheels**: also for your last vehicle within 40 metres
 - **Burnout**
 - **Freeze vehicle**
 - **Invisible vehicle**

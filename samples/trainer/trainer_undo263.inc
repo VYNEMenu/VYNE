@@ -62,6 +62,10 @@ void CodeTick(std::uint64_t now) {
 }
 
 struct MarkSpot { std::uint32_t blip = 0; int kind = 9; float d2 = 0; Vec3 at{}; };
+static int MarkRank(int kind) { return kind == 0 ? 0 : kind == 3 ? 1 : kind == 1 ? 2 : kind == 2 || kind == 4 ? 3 : 9; }
+static constexpr std::uint32_t kRaceNext = 0x7343EB17u, kRaceAfter = 0x25C1C0DDu, kRaceMod = 0x826769ACu, kMarkHidden = 0xB946AEF0u;
+std::vector<std::uint32_t> mkBeen_;
+std::uint64_t mkBeenAt_ = 0;
 bool MarkFind(MarkSpot* out, bool starts) {
     static const bool can = exists_("DOES_BLIP_EXIST") && exists_("GET_BLIP_COORDS");
     const unsigned long long base = reinterpret_cast<unsigned long long>(mny::Base());
@@ -73,25 +77,38 @@ bool MarkFind(MarkSpot* out, bool starts) {
     std::vector<std::uint32_t> gen(h.count);
     if (!vicat::QuietRead(gen.data(), gens, gen.size() * 4)) return false;
     const Vec3 me = A::GET_ENTITY_COORDS(ctx_.ped, true);
-    MarkSpot best;
+    MarkSpot best, next;
+    int raceMarks = 0;
     for (std::uint32_t i = 0; i < h.count; ++i) {
         if (mask & ~gen[i]) continue;
         std::uint32_t style = 0;
         if (!vicat::QuietRead(&style, h.data + static_cast<unsigned long long>(i) * h.stride + 0x88, 4)) continue;
         const auto* m = std::lower_bound(std::begin(streetdata::kMarks), std::end(streetdata::kMarks), style, [](const streetdata::Mark& a, std::uint32_t s) { return a.style < s; });
-        if (m == std::end(streetdata::kMarks) || m->style != style || (m->kind == 2 && !starts)) continue;
+        if (m == std::end(streetdata::kMarks) || m->style != style || (MarkRank(m->kind) == 3 && !starts)) continue;
+        struct { std::uint32_t cap, n; unsigned long long at; } mods{};
+        std::uint32_t mod[16]{};
+        bool hidden = false, race = false;
+        if (vicat::QuietRead(&mods, h.data + static_cast<unsigned long long>(i) * h.stride + 0x40, 16) && mods.n && mods.n <= 64 && mny::Ok(mods.at) && vicat::QuietRead(mod, mods.at, (std::min)(mods.n, 16u) * 4))
+            for (const std::uint32_t x : mod) hidden |= x == kMarkHidden, race |= x == kRaceMod;
+        race = race && (style == kRaceNext || style == kRaceAfter);
         const std::uint32_t blip = (i << 8) | ((gen[i] >> 24) & 0x7Fu);
         if (!A::DOES_BLIP_EXIST(static_cast<int>(blip))) continue;
+        raceMarks += race;
+        if (hidden || m->kind == 5) continue;
         const Vec3 p = A::GET_BLIP_COORDS(static_cast<int>(blip));
         if (!std::isfinite(p.x + p.y + p.z) || (p.x == 0.0f && p.y == 0.0f) || std::fabs(p.x) > 30000.0f || std::fabs(p.y) > 30000.0f) continue;
         const float d2 = Dist2(p, me);
-        if (m->kind < best.kind || (m->kind == best.kind && d2 < best.d2)) best = {blip, m->kind, d2, p};
+        if (race && d2 < next.d2 + (next.kind == 9 ? 1e30f : 0.0f)) next = {blip, m->kind, d2, p};
+        const int rank = MarkRank(m->kind), top = MarkRank(best.kind);
+        if (rank == 3 && std::find(mkBeen_.begin(), mkBeen_.end(), blip) != mkBeen_.end()) continue;
+        if (rank < top || (rank == top && d2 < best.d2)) best = {blip, m->kind, d2, p};
     }
+    if (raceMarks > 1 && next.kind < 9) best = next;
     *out = best;
     return best.kind < 9;
 }
 void MarkGo(const MarkSpot& m) {
-    StartSafeTeleport(ctx_, m.kind == 2 ? "mission start" : "mission marker", m.at);
+    StartSafeTeleport(ctx_, m.kind == 2 ? "mission start" : m.kind == 4 ? "race start" : m.kind == 3 ? "race finish" : "mission marker", m.at);
     if (m.at.z != 0.0f) stp_.exact = true, stp_.snap = true;
 }
 MarkSpot mkSeen_, mkDone_;
@@ -276,13 +293,17 @@ void Undo263Tick() {
 void Undo263Reg() {
     using C = Category;
     Toggle(C::Player, "player.safecodes", "Always know safe codes", {"VI_GET_PERSISTENT_CHARACTER"}, Hold::None, [this](Ctx&, Feature& f) { codeAt_ = 0, codeTried_.clear(); if (f.on) codeTold_ = false; });
-    Action(C::Teleport, "tp.marker", "Teleport to mission marker", {"GET_BLIP_COORDS", "START_PLAYER_TELEPORT"}, [this](Ctx&, Feature&) {
+    Action(C::Teleport, "tp.marker", "Teleport to mission or race marker", {"GET_BLIP_COORDS", "START_PLAYER_TELEPORT"}, [this](Ctx&, Feature&) {
         MarkSpot m;
-        if (!MarkFind(&m, true)) { flash_ = "THERE IS NO MISSION MARKER ON THE MAP", flashUntil_ = GetTickCount64() + 3000; return; }
+        const std::uint64_t now = GetTickCount64();
+        if (now > mkBeenAt_ + 120000) mkBeen_.clear();
+        if (!MarkFind(&m, true) && !mkBeen_.empty()) mkBeen_.clear(), m = MarkSpot{}, MarkFind(&m, true);
+        if (MarkRank(m.kind) == 3) mkBeen_.push_back(m.blip), mkBeenAt_ = now;
+        if (m.kind == 9) { flash_ = "THERE IS NO MISSION OR RACE MARKER ON THE MAP", flashUntil_ = GetTickCount64() + 3000; return; }
         mkDone_ = m;
         MarkGo(m);
     });
-    Toggle(C::Teleport, "tp.automarker", "Auto teleport to mission marker", {"GET_BLIP_COORDS", "START_PLAYER_TELEPORT"}, Hold::None, [](Ctx&, Feature&) {});
+    Toggle(C::Teleport, "tp.automarker", "Auto teleport to mission or race marker", {"GET_BLIP_COORDS", "START_PLAYER_TELEPORT"}, Hold::None, [](Ctx&, Feature&) {});
     Toggle(C::Teleport, "tp.autowaypoint", "Auto teleport to waypoint", {"IS_WAYPOINT_ACTIVE", "START_PLAYER_TELEPORT"}, Hold::None, [](Ctx&, Feature&) {});
     Action(C::Teleport, "tp.search", "Search every place", {}, [this](Ctx&, Feature&) { flash_ = "TELEPORT > TELEPORTS HAS THE LIST", flashUntil_ = GetTickCount64() + 2500; });
     Toggle(C::World, "world.streets", "Show the street you are on", {"GET_STREET_NAME_AT_COORD"}, Hold::None, [this](Ctx&, Feature&) { stAt263_ = 0; });

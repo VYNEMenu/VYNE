@@ -36,6 +36,7 @@ The same page as [Player > Items + Money](player.md#items--money).
 
 ## Place objects
 
+- **Place and edit objects in Freecam2**: look at an object and take it, or put a new one where you look
 - **Kind of object**: 173 kinds, then pick the object
 - **Object**
 - **Search**: type a name and the list follows
@@ -46,6 +47,7 @@ The same page as [Player > Items + Money](player.md#items--money).
 - **Distance**: in metres (1 to 40)
 - **Height**: in metres (-5 to 20)
 - **Turn**: in degrees (0 to 360)
+- **Tilt forward** and **Tilt sideways**: in degrees (-180 to 180)
 - **Put it on the ground**
 - **Freeze it in place**
 - **Walk through it**
@@ -53,6 +55,22 @@ The same page as [Player > Items + Money](player.md#items--money).
 - **Copy it**
 - **Delete it**
 - **Let go of it**
+- **Placed objects can fall and be pushed**
+- **Remove every object I placed**
+
+| Objects in Freecam2 | Keyboard and mouse | Controller |
+|---|---|---|
+| Take it / put it down | Left click | A |
+| Turn | Mouse wheel | D-pad left / right |
+| Tilt | Arrow keys | |
+| Height | Page Up / Page Down | D-pad up / down |
+| Nearer / farther | Right mouse button and the wheel | |
+| On the ground / in the air | F | R3 |
+| Copy | C | Y |
+| Remove | Delete | X |
+| Another one | B | |
+| Put it back | Z | B |
+| Slow and exact | Hold Alt | |
 
 ## More
 

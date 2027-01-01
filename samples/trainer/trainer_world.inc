@@ -113,6 +113,7 @@ void WorldSend() {
     if (!fn && !own) return;
     const auto nothing = [&] { if (fn) fn(nullptr); else own(nullptr); };
     if (const bool eye = !fn && poEye_.stage > 0 && poEye_.eye > 0; eye != woHud_) woHud_ = eye, hudhide::want.store(eye || W8On("leo.hidehud"));
+    OeFrame();
     const std::uint64_t now = GetTickCount64();
     const bool hidden = StudioOn() || W8On("leo.hidehud");
     const float dt = std::clamp(ctx_.dt, 0.0f, 0.1f);
@@ -136,23 +137,16 @@ void WorldSend() {
     }
     wlMarks_.clear();
     if (!crk_.empty()) {
-        // There is room for 48. Craters come first, then the cracks that are nearest; none behind the camera takes a place
-        // from one that is seen, and the last ones fade, so that none pops up as you walk.
         std::vector<std::pair<float, const Crack*>> by;
-        for (const Crack& c : crk_) if (now >= c.from) {
-            const Vec3 d = W8Sub(c.at, cam);
-            if (woCam_.there && W8Dot(d, woCam_.ahead) < -(c.r * 1.5f + 4.0f)) continue;
-            by.push_back({W8Len(d) - (c.kind >= 2 ? 1000.0f : 0.0f), &c});
-        }
-        float last = 1e9f;
-        if (by.size() > 48) std::nth_element(by.begin(), by.begin() + 48, by.end(), [](const auto& a, const auto& b) { return a.first < b.first; }), last = by[48].first, by.resize(48);
+        for (const Crack& c : crk_) if (now >= c.from) by.push_back({W8Len(W8Sub(c.at, cam)), &c});
+        if (by.size() > 48) std::nth_element(by.begin(), by.begin() + 48, by.end(), [](const auto& a, const auto& b) { return a.first < b.first; }), by.resize(48);
         for (const auto& [far_, c] : by) {
-            const float room = std::clamp((last - far_) / 4.0f, 0.0f, 1.0f);
+            (void)far_;
             WorldMark m{};
             const float age = static_cast<float>(now - c->from) / 1000.0f, left = static_cast<float>(c->till - now) / 1000.0f;
             put(m.at, c->at), put(m.n, c->n), put(m.t, c->t);
             const float open = std::clamp(age / c->opens, 0.0f, 1.0f);
-            m.radius = c->r, m.kind = static_cast<float>(c->kind), m.grow = open * (2.0f - open), m.fade = std::clamp(left / 8.0f, 0.0f, 1.0f) * c->see * room, m.heat = c->heat * std::exp(-age / 9.0f), m.deep = c->deep, m.ends = static_cast<float>(c->ends);
+            m.radius = c->r, m.kind = static_cast<float>(c->kind), m.grow = open * (2.0f - open), m.fade = std::clamp(left / 8.0f, 0.0f, 1.0f) * c->see, m.heat = c->heat * std::exp(-age / 9.0f), m.deep = c->deep, m.ends = static_cast<float>(c->ends);
             wlMarks_.push_back(m);
         }
         l.all_marks = wlMarks_.data(), l.marks = static_cast<std::uint32_t>(wlMarks_.size());

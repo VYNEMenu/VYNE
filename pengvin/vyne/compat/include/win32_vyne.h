@@ -332,6 +332,25 @@ inline int localtime_s(std::tm *out, const time_t *t) {
 template <class T, class V> inline T vyExchange(volatile T *p, V v) {
     return __atomic_exchange_n(p, T(v), __ATOMIC_SEQ_CST);
 }
+struct MEMORYSTATUSEX { uint32_t dwLength, dwMemoryLoad; uint64_t ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile, ullTotalVirtual, ullAvailVirtual, ullAvailExtendedVirtual; };
+inline int GlobalMemoryStatusEx(MEMORYSTATUSEX *m) {
+    const uint32_t size = m->dwLength;
+    *m = {}, m->dwLength = size;
+    FILE *f = std::fopen("/proc/meminfo", "r");
+    if (!f) return 0;
+    char line[160], name[64];
+    unsigned long long kb = 0, swap = 0, swapAll = 0;
+    while (std::fgets(line, sizeof line, f))
+        if (std::sscanf(line, "%63[^:]: %llu", name, &kb) == 2) {
+            if (!std::strcmp(name, "MemTotal")) m->ullTotalPhys = kb << 10;
+            else if (!std::strcmp(name, "MemAvailable")) m->ullAvailPhys = kb << 10;
+            else if (!std::strcmp(name, "SwapTotal")) swapAll = kb << 10;
+            else if (!std::strcmp(name, "SwapFree")) swap = kb << 10;
+        }
+    std::fclose(f);
+    m->ullTotalPageFile = m->ullTotalPhys + swapAll, m->ullAvailPageFile = m->ullAvailPhys + swap;
+    return 1;
+}
 #define InterlockedExchange64 vyExchange
 #define _InterlockedExchange64 vyExchange
 #define InterlockedExchange vyExchange
