@@ -90,9 +90,48 @@
             if (!soAsked_ && now >= soReady_ + (k ? 800u : 60u)) soAsked_ = true, wardhook::soShow.store(k + 1);
         } else soReady_ = 0;
     }
+    float soLook_ = -1.0f, soNeed_ = 0.0f, soLamp_ = 0.0f;
+    int soEye_ = 0, soLooks_ = 0;
+    bool soLit_ = false;
+    void SoLight(std::uint64_t now) {
+        const int up = soStage_ == 3 && soShown_ ? 2 : soStage_ && soStage_ <= 3 ? 1 : 0;
+        wardhook::soUp.store(up);
+        if (!up) { soLook_ = -1.0f, soNeed_ = soLamp_ = 0.0f, soEye_ = soLooks_ = 0, soLit_ = false; return; }
+        if (soEye_ && skyhook::eyeDone.load() >= soEye_) {
+            soEye_ = 0;
+            if (!soLit_) soLook_ = skyhook::eyeSeen.load();
+        }
+        if (up == 1) {
+            if (!soEye_ && soLook_ < 0.0f && soLooks_ < 4 && skyhook::eye && now >= soPressed_ + 250 + 300u * static_cast<unsigned>(soLooks_)) ++soLooks_, soEye_ = skyhook::eyeDone.load() + 1, skyhook::eye();
+            return;
+        }
+        if (!soLit_) {
+            soLit_ = true, soNeed_ = LampNeed(soLook_, skyhook::hour.load());
+            char b[140];
+            std::snprintf(b, sizeof(b), "trainer: shop lamps: the place is %.0f bright (-1 = not measured) at %.1f h, lamps %.0f %%", soLook_, skyhook::hour.load(), soNeed_ * 100.0f);
+            Log(b);
+        }
+        if (soNeed_ < 0.05f || !Valid(ctx_.ped) || !skyhook::lampDraw) return;
+        soLamp_ += (7.0f * soNeed_ - soLamp_) * 0.06f;
+        const Vec3 at = A::GET_ENTITY_COORDS(ctx_.ped, true), f = A::GET_ENTITY_FORWARD_VECTOR(ctx_.ped);
+        if (!std::isfinite(at.x + at.y + at.z + f.x + f.y) || (at.x == 0.0f && at.y == 0.0f)) return;
+        static constexpr float kAt[3][4] = {{1.6f, 1.1f, 0.9f, 1.0f}, {1.6f, -1.1f, 0.7f, 0.7f}, {-1.4f, 0.0f, 1.2f, 0.5f}};
+        skyhook::LampSet set{};
+        set.reach = 6.0f;
+        for (const auto& l : kAt) {
+            float* p = set.at[set.n];
+            p[0] = at.x + f.x * l[0] + f.y * l[1], p[1] = at.y + f.y * l[0] - f.x * l[1], p[2] = at.z + l[2], set.power[set.n++] = soLamp_ * l[3];
+        }
+        AcquireSRWLockExclusive(&skyhook::lampLock);
+        skyhook::lampSet = set;
+        ReleaseSRWLockExclusive(&skyhook::lampLock);
+        skyhook::lampUntil.store(now + 400);
+        skyhook::lampDraw();
+    }
     void SoTick() {
-        if (!soStage_) return;
         const std::uint64_t now = GetTickCount64();
+        SoLight(now);
+        if (!soStage_) return;
         if (!Valid(ctx_.ped) || A::IS_ENTITY_DEAD(ctx_.ped) || A::IS_PLAYER_SWITCH_IN_PROGRESS()) {
             if (!soQuiet_) soQuiet_ = now;
             if (now < soQuiet_ + 700) return;

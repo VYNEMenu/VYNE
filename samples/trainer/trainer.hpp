@@ -248,6 +248,8 @@ inline std::atomic<float> hour{12.0f}, mechAdd{0.0f};
 }
 namespace wardhook {
 inline std::atomic<std::uint32_t> opens{0};
+inline std::atomic<bool> packOn{false};
+inline std::atomic<const std::vector<unsigned>*> packIds{nullptr};
 inline std::atomic<int> wardRig{0};
 inline std::atomic<std::uint32_t> wardWant{0}, wardKeep{0};
 inline std::atomic<unsigned long long> wardExitAt{0};
@@ -325,7 +327,7 @@ inline std::atomic<unsigned long long> phSeen{0}, phCamAt{0};
 inline std::atomic<bool> phShown{false}, phCam{false}, phClose{false}, phStill{false};
 inline std::atomic<int> phSay{0};
 inline std::atomic<float> phX{0.0f}, phY{0.0f}, phZ{0.0f}, phSpeed{15.0f}, phStick{0.0f};
-inline std::atomic<bool> dropOn{false};
+inline std::atomic<bool> dropOn{false}, dropLook{false};
 inline std::atomic<bool> menuOpen{false}, menuOver{false}, phNav{false}, menuLook{false}, menuType{false}, menuKeys{false};
 inline std::atomic<float> phTurn{1.0f}, phPadX{0.0f}, phPadY{0.0f}, phZoom{1.0f};
 inline std::atomic<long> phMx{0}, phMy{0};
@@ -339,7 +341,7 @@ inline void TellLook() {
     if (!tell) return;
     const bool menu = menuOpen.load();
     unsigned f = menu ? (menuOver.load() ? 4u : 0u) | (menuLook.load() ? 0u : 1u) : 0u;
-    if (dropOn.load()) f |= 5u;
+    if (dropOn.load()) f |= dropLook.load() ? 4u : 5u;
     if (StudioLive()) f |= phStill.load() ? 6u : 7u;
     if (menuKeys.load() && !StudioLive()) f |= 16u;
     if (menuType.load()) f |= 8u;
@@ -370,6 +372,8 @@ inline std::atomic<unsigned long long> shopTileAt{0};
 inline std::atomic<unsigned long long> nailsOff{0};
 inline int (*shopEquipped)(unsigned) = nullptr;
 inline bool (*shopBought)(unsigned) = nullptr;
+inline std::atomic<void (*)(unsigned)> hairNote{nullptr};
+inline void (*hairTick)(bool male, unsigned long long lo, unsigned long long hi) = nullptr;
 inline std::atomic<void (*)(unsigned)> nailNote{nullptr};
 inline void (*nailTick)(bool male, unsigned long long lo, unsigned long long hi) = nullptr;
 inline std::atomic<bool> shopMale{false};
@@ -488,6 +492,7 @@ inline std::atomic<bool> seaLandMaps{false};
 inline std::atomic<float> seaTintX{-5328.0f}, seaTintY{-240.0f};
 inline bool (*seaClearInstall)() = nullptr;
 inline std::atomic<int> menuUp{0};
+inline std::atomic<int> soUp{0};
 inline std::atomic<unsigned long long> exitCamUntil{0};
 inline std::vector<std::uint64_t> ctlKill;
 inline std::atomic<unsigned long long> mechHoldSince{0};
@@ -3362,6 +3367,8 @@ struct HashName {
     int uses;
 };
 #include "trainer_data.inc"
+#include "trainer_propuses_data.inc"
+#include "trainer_mapall_data.inc"
 #include "trainer_names.inc"
 #include "trainer_menyoo.inc"
 #include "trainer_npcstyles.inc"
@@ -3840,6 +3847,8 @@ public:
         { static const int k = CostSlot("WardrobeStep"); CostMark(k); }
         WearTick();
         { static const int k = CostSlot("WearTick"); CostMark(k); }
+        RetroTick();
+        { static const int k = CostSlot("RetroTick"); CostMark(k); }
         MaskTick();
         { static const int k = CostSlot("MaskTick"); CostMark(k); }
         if (wardhook::keepOutfits) wardhook::keepOutfits();
@@ -3849,7 +3858,7 @@ public:
             static unsigned long long at = 0;
             if (const unsigned long long t = GetTickCount64(); t >= at) {
                 at = t + 500;
-                if (const std::string rig = PlayerRig(); !rig.empty()) wardhook::nailTick(rig == "mr1", ctx_.ped.lo, ctx_.ped.hi);
+                if (const std::string rig = PlayerRig(); !rig.empty()) { wardhook::nailTick(rig == "mr1", ctx_.ped.lo, ctx_.ped.hi); if (wardhook::hairTick) wardhook::hairTick(rig == "mr1", ctx_.ped.lo, ctx_.ped.hi); }
             }
         }
         SixStarTick();
@@ -3904,6 +3913,8 @@ public:
         { static const int k = CostSlot("SrTick"); CostMark(k); }
         GfTick(GetTickCount64());
         { static const int k = CostSlot("GfTick"); CostMark(k); }
+        OfTick();
+        { static const int k = CostSlot("OfTick"); CostMark(k); }
         for (auto& f : features_) {
             if (f.kind != Kind::Toggle || !f.on || !Usable(f)) continue;
             const bool trace = f.debugTicks > 0 && settings.featureDebug;
@@ -4010,6 +4021,7 @@ public:
         OwnAllTick();
         BrowseTick();
         FogTick();
+        MapAllTick(On263("world.allplaces"), GetTickCount64());
         if (Valid(lastSpawned_)) {
             const bool fresh = !(lastSpawned_.lo == aiGiven_.lo && lastSpawned_.hi == aiGiven_.hi);
             const bool again = !fresh && aiAgainAt_ && GetTickCount64() >= aiAgainAt_;
@@ -4135,7 +4147,7 @@ public:
             {C::Player, "Player Mods||Movement", {"mny.superrun", "mny.superswim", "player.nocollision"}},
             {C::Player, "Player Stats", {"story.crimfreeze", "story.crimjason", "story.crimlucia", "story.irrstage", "story.irrread", "story.relationship", "stat.bond", "stat.show", "stat.sleep", "stat.food", "stat.fresh", "stat.weight", "stat.muscle", "stat.cardio", "stat.focus", "stat.stamina", "stat.drain", "stat.refill", "stat.heal", "stat.drunk", "stat.dirt", "stat.clean", "player.vitalindex", "player.vitalvalue", "stat.rawno", "stat.rawval"}},
             {C::Player, "No Restrictions", {"player.safecars", "player.safearms", "player.shootany"}},
-            {C::Player, "Avatar Editor", {"player.wardrobeopen", "player.wardrobeall", "shop.hair", "shop.tattoo", "mask.keep", "mask.off", "groom.nailsoff", "groom.hairoff", "player.sweat", "player.closeuiapps"}},
+            {C::Player, "Avatar Editor", {"player.wardrobeopen", "player.wardrobeall", "shop.hair", "shop.tattoo", "mask.keep", "mask.off", "retro.off", "groom.nailsoff", "groom.hairoff", "player.sweat", "player.closeuiapps"}},
             {C::Player, "Avatar Editor|Hair & colours (live)", {"looks.scan", "looks.cat", "looks.item", "looks.search"}},
             {C::Player, "Avatar Editor|Every clothing item", {"player.outfitcat", "player.outfititem", "player.outfitoff", "player.outfitnaked", "player.outfitreset", "player.browseclothes", "player.outfitrescan", "player.ownallclothes"}},
             {C::Player, "Avatar Editor|Body shape", {"body.back", "shape.fat", "shape.muscle", "shape.breast", "shape.breasth", "shape.breastap", "shape.breastrnd", "shape.cleav", "shape.chesth", "shape.chestfat", "shape.chestmus", "shape.shfat", "shape.shmus", "shape.uafat", "shape.uamus", "shape.biceps", "shape.triceps", "shape.fafat", "shape.famus", "shape.backfat", "shape.backmus", "shape.bellyfat", "shape.bellyrnd", "shape.bellymus", "shape.lovefat", "shape.lovemus", "shape.hipw", "shape.hiph", "shape.hipfat", "shape.hipmus", "shape.butt", "shape.buttfat", "shape.buttmus", "shape.thighfat", "shape.thighmus", "shape.calffat", "shape.calfmus", "shape.neckfat", "shape.neckmus", "body.build", "body.buildgo", "body.preset", "body.presetgo", "body.dropown"}},
@@ -4207,7 +4219,7 @@ public:
                                   "world.deletevehicles", "world.explodevehicles", "world.repairvehicles", "world.launchvehicles",
                                   "world.stopfires"}},
             {C::World, "Physics", {"world.explosiontype", "world.explosion", "world.pause"}},
-            {C::World, "Map", {"world.unlockmap"}},
+            {C::World, "Map", {"world.mapmarkers", "world.allplaces", "world.unlockmap"}},
             {C::World, "Street names", {"world.streets", "world.streetpos"}},
             {C::Misc, "Powers", {"leo.superjump", "leo.forcefield", "leo.magnet", "leo.parachute", "leo.drunk"}},
             {C::World, "People nearby", {"leo.hands", "leo.cower", "leo.riot", "leo.hateme", "leo.calm", "leo.pedfire", "leo.pedsky", "leo.revive"}},
@@ -6600,6 +6612,7 @@ private:
 #include "trainer_guncarry.inc"
 #include "trainer_beast.inc"
 #include "trainer_gunfit.inc"
+#include "trainer_outfitters.inc"
 #include "trainer_hotkeys.inc"
 #include "trainer_gunpages.inc"
 #include "trainer_itempages.inc"
@@ -6613,6 +6626,8 @@ private:
 #include "trainer_undo263.inc"
 #include "trainer_script.inc"
 #include "trainer_freecam.inc"
+#include "trainer_propuses.inc"
+#include "trainer_mapall.inc"
 #include "trainer_objedit.inc"
 #include "trainer_dropper.inc"
 #include "trainer_sky.inc"
@@ -7051,7 +7066,7 @@ private:
         if (!ready && waited < 8000) return;
         Ctx& c = ctx_;
         if (p.kind & 1) MoveTo(c, V(p.x, p.y, p.z));
-        else StartSafeTeleport(c, p.name, V(p.x, p.y, p.z));
+        else { StartSafeTeleport(c, p.name, V(p.x, p.y, p.z)); IndoorStart(p.name, V(p.x, p.y, p.z), false); }
         char b[200];
         std::snprintf(b, sizeof(b), "trainer: ipl: %s: teleport to (%.0f, %.0f, %.0f) after %llu ms, map set %s", p.name.c_str(), p.x, p.y, p.z, waited, ready ? "on" : "not on yet");
         Log(b);
@@ -13608,7 +13623,7 @@ private:
                    if (!exists_("GET_BLIP_FROM_ENTITY") || !exists_("REMOVE_BLIP")) return;
                    const std::int32_t blip = A::GET_BLIP_FROM_ENTITY(c.veh, 0u);
                    if (blip && (!exists_("DOES_BLIP_EXIST") || A::DOES_BLIP_EXIST(blip)))
-                       A::REMOVE_BLIP(static_cast<std::uint64_t>(blip));
+                       MapDrop(static_cast<std::uint32_t>(blip));
                });
         Action(C::Vehicle, "veh.launch", "Launch upwards", {"SET_ENTITY_VELOCITY"}, [](Ctx& c, Feature&) {
             if (c.inVehicle) A::SET_ENTITY_VELOCITY(c.veh, V(0, 0, 25.0f));
@@ -14214,10 +14229,7 @@ private:
                 const int i = leo8Int_ ? leo8Int_->i : -1;
                 if (i < 0 || i >= static_cast<int>(std::size(kLeoInteriors))) return;
                 const LeoInterior& x = kLeoInteriors[i];
-                const Vec3 p = V(x.x, x.y, x.z + 0.5f);
-                const std::int32_t in = A::GET_INTERIOR_AT_COORDS(p);
-                if (in) A::PIN_INTERIOR_IN_MEMORY(in);
-                LoadedMoveTo(c, x.label, p);
+                IndoorGo(c, x.label, V(x.x, x.y, x.z));
                 Leo8Say(std::string("INTERIOR: ") + x.label);
             }).guess = true;
             ChoiceList(C::Teleport, "leo8.iset", "Its entity sets (story props)", {}, {"(pick an interior)"}, [](Ctx&, Feature&) {});
@@ -14578,6 +14590,12 @@ private:
             if (unsigned e = FxPick()) { const Vec3 p = Add(A::GET_ENTITY_COORDS(c.ped, true), Mul(AimDir(), 5.0f)); if (unsigned h = vicat::FxLoop(e, p.x, p.y, p.z, Find("fx.size")->f)) fxLoops_.push_back(h); }
         }).guess = true;
         Action(C::World, "fx.clear", "Remove the lasting ones", {}, [this](Ctx&, Feature&) { for (unsigned h : fxLoops_) vicat::FxRemove(h); fxLoops_.clear(); }).guess = true;
+        Action(C::World, "world.mapmarkers", "Unlock all map markers (back up your save first)", {"BLIP_ADD_FOR_COORDS", "SET_MINIMAP_FOW_REVEAL_COORDINATE"}, [this](Ctx&, Feature&) {
+            FogStart();
+            if (Feature* f = Find("world.allplaces")) f->on = true;
+            maLook_ = 0, maSay_ = true;
+        }).guess = true;
+        Toggle(C::World, "world.allplaces", "Every place on the map", {"BLIP_ADD_FOR_COORDS", "REMOVE_BLIP"}, Hold::None, [this](Ctx&, Feature&) { maLook_ = 0; }).guess = true;
         Action(C::World, "world.unlockmap", "Unlock full map (clears the fog; back up your save first)", {"SET_MINIMAP_FOW_REVEAL_COORDINATE"},
                [this](Ctx&, Feature&) { FogStart(); });
         Action(C::Spawn, "spawn.vbrowse", "Vehicle browser (F6)", {},
@@ -16118,9 +16136,18 @@ static const char* DismemberSet(bool on) {
         *at = A::GET_WORLD_POSITION_OF_ENTITY_BONE(who, i);
         return at->x != 0.0f || at->y != 0.0f;
     }
+#include "trainer_barberkinds.inc"
     bool BarberAim(int kind, Vec3* aim) {
         if (kind == 41) return BarberBone(14413, aim) || BarberBone(14412, aim);
         Vec3 r, l;
+        if (kind == 42 || kind == 43) {
+            const bool a = BarberBone(33646, &r), b = BarberBone(45454, &l);
+            if (!a && !b) return false;
+            if (!a) r = l;
+            if (!b) l = r;
+            *aim = V((r.x + l.x) * 0.5f, (r.y + l.y) * 0.5f, (r.z + l.z) * 0.5f + (kind == 42 ? 0.38f : 0.0f));
+            return true;
+        }
         const bool br = BarberBone(22798, &r), bl = BarberBone(34606, &l);
         if (!br && !bl) return false;
         *aim = br ? r : l;
@@ -16151,9 +16178,11 @@ static const char* DismemberSet(bool on) {
         const unsigned id = wardhook::shopTile.load();
         if (id != lastId) {
             lastId = id, lastKind = GroomKind(id);
-            if (lastKind != 37 && lastKind != 41) if (const unsigned sub = vicat::ItemSub(id)) lastKind = sub == 0x2610E645u ? 37 : sub == 0x2282608Fu ? 41 : lastKind;
+            for (const unsigned x : kBarberLegs) if (x == id) lastKind = 42;
+            for (const unsigned x : kBarberFeet) if (x == id) lastKind = 43;
+            if (lastKind != 37 && (lastKind < 41 || lastKind > 43)) if (const unsigned sub = vicat::ItemSub(id)) lastKind = sub == 0x2610E645u ? 37 : sub == 0x2282608Fu ? 41 : lastKind;
         }
-        const int want = lastKind == 37 || lastKind == 41 ? lastKind : 0;
+        const int want = lastKind == 37 || (lastKind >= 41 && lastKind <= 43) ? lastKind : 0;
         using WantFn = void(__cdecl*)(unsigned);
         static const HMODULE core = GetModuleHandleA("shvi_core.dll");
         static const auto steady = core ? reinterpret_cast<WantFn>(GetProcAddress(core, "shvi_want_steady_tick")) : nullptr;
@@ -16169,7 +16198,7 @@ static const char* DismemberSet(bool on) {
             if (want != barKind_) {
                 if (!want) { BarberCamOff("another tab"); return; }
                 Vec3 aim, head;
-                if (!BarberAim(want, &aim)) { miss(want == 37 ? "the hands were not found" : "the chest was not found"); return; }
+                if (!BarberAim(want, &aim)) { miss(want == 37 ? "the hands were not found" : want == 41 ? "the chest was not found" : "the legs were not found"); return; }
                 if (barCam_ <= 0) {
                     if (!Valid(copy_)) { miss("nobody to film yet"); return; }
                     barFresh_ = true;
@@ -16190,7 +16219,7 @@ static const char* DismemberSet(bool on) {
                     A::RENDER_SCRIPT_CAMS(true, false, 0, true, false, 0);
                 }
                 barKind_ = want, barSince_ = now, barSaid_ = false;
-                Log(std::string("trainer: barber camera: on the ") + (want == 37 ? "hands" : "chest"));
+                Log(std::string("trainer: barber camera: on the ") + (want == 37 ? "hands" : want == 41 ? "chest" : want == 42 ? "legs" : "feet"));
             }
         }
         if (barCam_ <= 0) return;
@@ -16217,7 +16246,7 @@ static const char* DismemberSet(bool on) {
         }
     }
     void BarberCamAim(int kind, const Vec3& aim) {
-        const float away = kind == 37 ? 0.70f + 0.55f * barSpan_ : 1.25f, up = kind == 37 ? 0.50f : 0.10f;
+        const float away = kind == 37 ? 0.70f + 0.55f * barSpan_ : kind == 42 ? 1.45f : kind == 43 ? 0.75f : 1.25f, up = kind == 37 ? 0.50f : kind == 42 ? 0.20f : kind == 43 ? 0.55f : 0.10f;
         const Vec3 pos = V(aim.x + barDir_.x * away, aim.y + barDir_.y * away, aim.z + up);
         const float k = barFresh_ ? 1.0f : 0.12f;
         barFresh_ = false;
@@ -16661,6 +16690,7 @@ static const char* DismemberSet(bool on) {
         Action(C::Player, "groom.nailsoff", "Take nails off", {}, [this](Ctx&, Feature&) { GroomOff(37); });
         Action(C::Player, "groom.hairoff", "Take body hair off", {}, [this](Ctx&, Feature&) { GroomOff(41); });
         Action(C::Player, "mask.off", "Mask on / off", {}, [this](Ctx&, Feature&) { MaskSwitch(); });
+        Action(C::Player, "retro.off", "Take off Retro Character", {}, [this](Ctx&, Feature&) { RetroOffNow(); });
         std::vector<std::string> sets;
         for (const Pack& s : kSets) sets.push_back(std::string(s.name) + " (" + std::to_string(s.n) + ")");
         EvFeatures();
@@ -17988,7 +18018,17 @@ static const char* DismemberSet(bool on) {
         if (!(god && god->on)) A::SET_ENTITY_INVINCIBLE(tpCar_, false);
         tpCarOn_ = false;
     }
+#include "trainer_indoor.inc"
+    void IndoorGo(Ctx& c, const std::string& name, const Vec3& to) {
+        if (c.inVehicle) A::CLEAR_PED_TASKS_IMMEDIATELY(c.ped, false, true), c.inVehicle = false;
+        StartSafeTeleport(c, name, to);
+        stp_.exact = true;
+        IndoorStart(name, to, true);
+    }
     void LoadedMoveTo(Ctx& c, const std::string& name, Vec3 to) {
+        const Vec3 asked = to;
+        ind_ = Indoor{};
+        if (!c.inVehicle && to.z != 0.0f && IndoorAt(to)) { IndoorGo(c, name, to); return; }
         if (!c.inVehicle) { const float g = SafeGroundAt(to.x, to.y); if (!std::isnan(g)) to.z = g + 1.0f; }
         const Vec3 me = A::GET_ENTITY_COORDS(c.Target(), true);
         if (Dist2(me, to) < 150.0f * 150.0f) {
@@ -18000,10 +18040,12 @@ static const char* DismemberSet(bool on) {
             return;
         }
         StartSafeTeleport(c, name, to);
+        if (asked.z != 0.0f) IndoorStart(name, asked, false);
     }
     void StartSafeTeleport(Ctx& c, const std::string& name, Vec3 to, float facing = -1.0f) {
         if (stp_.phase == 0) stp_.wasGod = Find("player.god") && Find("player.god")->on;
         A::STOP_PLAYER_TELEPORT();
+        ind_ = Indoor{};
         if (exists_("FREEZE_ENTITY_POSITION")) { A::FREEZE_ENTITY_POSITION(c.ped, false); if (c.inVehicle && Valid(c.veh)) A::FREEZE_ENTITY_POSITION(c.veh, false); }
         InvSet(c.ped, true);
         CarTpStart(c);
@@ -18517,6 +18559,7 @@ static const char* DismemberSet(bool on) {
         if (!id || id == maskOwnTried_) return;
         maskOwnTried_ = id;
         char b[150];
+        if (const auto* pk = wardhook::packIds.load(); pk && std::find(pk->begin(), pk->end(), id) != pk->end()) { std::snprintf(b, sizeof(b), "trainer: mask: %08X is from the clothes pack: not added to your things", id); Log(b); return; }
         const unsigned inv = static_cast<unsigned>(RawNative("_INVENTORY_GET_INVENTORY_ID_FROM_PED", {ctx_.ped.lo, ctx_.ped.hi})[0] & 0xFFFFFFFF);
         if (!inv) { maskOwnTried_ = 0; return; }
         const int had = OwnedCount(inv, id);
@@ -18726,9 +18769,10 @@ static const char* DismemberSet(bool on) {
     ModelKey maskModel_ = 0;
     bool maskSwitched_ = false;
     unsigned long long maskModelAt_ = 0;
+#include "trainer_retro.inc"
     void MaskTick() {
         const Feature* keep = Find("mask.keep");
-        if (!keep || !Valid(ctx_.ped)) return;
+        if (!keep || !Valid(ctx_.ped) || RetroOn()) return;
         const unsigned long long now = GetTickCount64();
         const ModelKey model = ModelOf(ctx_.ped);
         if (!model) return;
@@ -19379,6 +19423,9 @@ static const char* DismemberSet(bool on) {
     unsigned long long wardTryUntil_ = 0;
     int wardTryTicks_ = 0, wardWatch_ = 0;
     unsigned long long wardObj_ = 0, wardWatchUntil_ = 0, wardWait_ = 0;
+public:
+    unsigned long long WardScreen() const { return wardObj_; }
+private:
     unsigned wardLast_ = 0xFFFFFFFFu;
     std::shared_ptr<std::atomic<int>> wardScan_;
     std::shared_ptr<std::vector<unsigned long long>> wardFound_;
@@ -19387,6 +19434,7 @@ static const char* DismemberSet(bool on) {
         if (wardTryUntil_ || SoPress(all ? 3 : 2)) return;
         wardhook::unlockUntil.store(0), wardhook::unlockOn.store(-1);
         if (all) {
+            const bool pack = OfOn();
             if (garments_.empty() && !LoadGarments()) { garmentScan_ = 0, flash_ = "FINDING THE CLOTHES FIRST, PRESS AGAIN WHEN IT IS DONE", flashUntil_ = GetTickCount64() + 4000; return; }
             if (!wardhook::unlockReady.load()) { flash_ = "UNLOCKED WARDROBE: THE LIST HOOK IS MISSING", flashUntil_ = GetTickCount64() + 4000; return; }
             const std::string rig = PlayerRig();
@@ -19398,6 +19446,7 @@ static const char* DismemberSet(bool on) {
             for (auto& kind : byType) {
                 for (unsigned h : kind.second) wardhook::unlockIds.push_back(h);
             }
+            if (pack) OfUse(rig);
             {
                 const char sex = rig == "mr1" ? 'M' : 'F';
                 std::unordered_set<unsigned> have(wardhook::unlockIds.begin(), wardhook::unlockIds.end());
@@ -19406,6 +19455,8 @@ static const char* DismemberSet(bool on) {
                 for (unsigned h : {0x916416E4u, 0x4E50A4A8u}) if (have.insert(h).second) wardhook::unlockIds.push_back(h);
                 for (const auto& o : mny_data::kOutfits)
                     if ((o.gender == sex || o.gender == 'U') && have.insert(o.hash).second) wardhook::unlockIds.push_back(o.hash);
+                if (const auto* pk = pack ? wardhook::packIds.load() : nullptr)
+                    for (unsigned h : *pk) if (wardhook::unlockIds.size() < 29000 && have.insert(h).second) wardhook::unlockIds.push_back(h);
             }
         }
         if (all && wardhook::synthBuild) {
@@ -19653,6 +19704,12 @@ static const char* DismemberSet(bool on) {
             const bool loaded = exists_("HAS_COLLISION_LOADED_AROUND_ENTITY") && A::HAS_COLLISION_LOADED_AROUND_ENTITY(ctx_.ped);
             if (!loaded && since < 5000) return;
             if (tpCarOn_ && !ctx_.inVehicle && since < 2500) return;
+            if (const int in = IndoorLand()) {
+                if (in == 1 && since < 25000) return;
+                flash_ = "ARRIVED: " + stp_.name, flashUntil_ = GetTickCount64() + 4000;
+                stp_.phase = 3, stp_.at = ctx_.nowMs;
+                return;
+            }
             if (stp_.exact) {
                 if (stp_.snap) {
                     float g[4] = {}, n[4] = {};
@@ -19683,6 +19740,7 @@ static const char* DismemberSet(bool on) {
             stp_.phase = 3, stp_.at = ctx_.nowMs;
             return;
         }
+        IndoorCheck();
         if (since < 3000) return;
         const Feature* god = Find("player.god");
         InvSet(ctx_.ped, god && god->on);
@@ -20025,6 +20083,7 @@ private:
         {"esp", "", "!radar.outline", "esp [on/off]   [highlight people through walls]", 1, "wallhack"},
         {"savegame", "", "!player.savenow", "savegame   [save the game now]", 0, "save"},
         {"skipcutscene", "", "!story.skipcutscene", "skipcutscene   [skip this cutscene]", 0, "skip"},
+        {"allmarkers", "", "!world.mapmarkers", "allmarkers   [every place on the map, fog gone]", 0, "unlockmarkers mapmarkers allplaces"},
         {"unlockmap", "", "!world.unlockmap", "unlockmap   [clear the fog off the map]", 0, "revealmap"},
     };
     static int MatchWCat(const std::string& qRaw) {

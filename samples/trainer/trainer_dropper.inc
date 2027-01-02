@@ -21,9 +21,9 @@ bool DropOn() { return OeOn(); }
 bool DropTyping() { return drType_ && OeOn(); }
 bool DropMenuKey() { if (!OeWanted()) return false; DropLeave(); return true; }
 private:
-void DropOpen() { drSayAt_ = GetTickCount64() + 12000, drMade_ = drNone_ = 0; drStale_ = drDirty_ = true, drType_ = false, drLmb_ = true; }
+void DropOpen() { drSayAt_ = GetTickCount64() + 12000, drMade_ = drNone_ = 0; drStale_ = drDirty_ = true, drType_ = false, drLmb_ = true, oeEnter_ = true; }
 void DropShut() {
-    drType_ = false, drDrag_ = 0, wardhook::dropOn.store(false);
+    drType_ = false, drDrag_ = 0, wardhook::dropOn.store(false), wardhook::dropLook.store(false);
     for (auto& [k, it] : drItems_) if (it.state == 1) DrRelease(k), it.state = 0;
 }
 void DropLeave() {
@@ -66,7 +66,7 @@ void DrFilter() {
         if (words.empty() && drCat_ >= 0 && g != drCat_) continue;
         if (words.empty() && drCat_ < 0 && drOpen_ >= 0 && drCatOf_[static_cast<std::size_t>(g)] != drOpen_) continue;
         bool ok = true;
-        for (const std::string& w : words) ok = ok && (std::strstr(kPropsAll[i].name, w.c_str()) || std::strstr(kPropGroups[g], w.c_str()));
+        for (const std::string& w : words) ok = ok && ((w == "scripts" && hashNs_ >= 0 && PuFind(DrKey(i))) || std::strstr(kPropsAll[i].name, w.c_str()) || std::strstr(kPropGroups[g], w.c_str()));
         if (ok) drShown_.push_back(i);
     }
 }
@@ -139,7 +139,16 @@ static DrWireFn DrWireCall() {
 bool drEngine_ = false;
 void DrBack(float x, float y, float w, float* to) const { const Vec3 p = Add(oeCam_, Mul(Add(woCam_.ahead, Add(Mul(woCam_.right, (x * 2 - 1) / woCam_.sx), Mul(woCam_.up, (1 - y * 2) / woCam_.sy))), w)); to[0] = p.x, to[1] = p.y, to[2] = p.z; }
 void DrWireSend() {
-    const DrWireFn fn = DrWireCall(); if (!fn) { drEngine_ = false; return; }
+    const DrWireFn fn = DrWireCall();
+    if (!fn) {
+        using OwnFn = std::uint32_t(__cdecl*)(const DrPiece*, std::uint32_t);
+        static const OwnFn own = [] { const HMODULE m = GetModuleHandleW(L"shvi_core.dll"); return reinterpret_cast<OwnFn>(m ? GetProcAddress(m, "shvi_wire") : nullptr); }();
+        drWireOn_ = !drPieces_.empty();
+        drEngine_ = own && own(drPieces_.data(), static_cast<std::uint32_t>(drPieces_.size())) != 0;
+        if (!drWireSaid_ && drWireOn_) drWireSaid_ = true, Log(std::string("trainer: object editor: the lines follow the picture: ") + (drEngine_ ? "yes" : "no"));
+        drPieces_.clear();
+        return;
+    }
     const float at[3] = {oeCam_.x, oeCam_.y, oeCam_.z};
     if (drPieces_.empty()) { if (!drWireOn_) { drEngine_ = true; return; } drWireOn_ = false; }
     else drWireOn_ = true;
@@ -265,7 +274,7 @@ void DropDraw(shvi::ui::Backend& be, const shvi::ui::Style& st) {
             if (drTab_ == i) box(x, T + 0.005f, w, tab - 0.008f, 0.007f, Color{kOn.r, kOn.g, kOn.b, 60}); else if (hot) box(x, T + 0.005f, w, tab - 0.008f, 0.007f, Color{255, 255, 255, 18});
             text(kTab[i], x + w * 0.5f, T + (tab - high(0.23f)) * 0.5f + 0.001f, 0.23f, drTab_ == i ? kText : kDim, drTab_ == i, shvi::ui::Align::Center), x += w + 0.004f;
         }
-        const std::string help = drPad_ ? "D-pad: pick   A: place   RT: grab   Sticks: fly and look   X: remove   Y: copy   B: leave" : "Right mouse: look   W A S D: fly   Ctrl while pulling: in steps   C: copy   Del: remove   G: to the ground   Z: undo   Esc: leave";
+        const std::string help = drPad_ ? "D-pad: pick   A: place   RT: grab   Sticks: fly and look   X: remove   Y: copy   B: leave" : oe_.look ? "Right click: pointer for the list   W A S D: fly   Click: grab   Enter: place the chosen object   C: copy   Del: remove   G: to the ground   Z: undo   Esc: leave" : "Right click: look round   W A S D: fly   Ctrl while pulling: in steps   C: copy   Del: remove   G: to the ground   Z: undo   Esc: leave";
         text(help, 0.960f - shvi::ui::TextWidth(help, 0.185f, st.font, st), T + (tab - high(0.185f)) * 0.5f + 0.001f, 0.185f, kDim);
         const bool hot = in(0.968f, T + 0.005f, 0.024f, tab - 0.008f); if (hot) box(0.968f, T + 0.005f, 0.024f, tab - 0.008f, 0.007f, Color{230, 70, 70, 200});
         text("X", 0.980f, T + (tab - high(0.22f)) * 0.5f + 0.001f, 0.22f, kText, true, shvi::ui::Align::Center);
@@ -274,28 +283,29 @@ void DropDraw(shvi::ui::Backend& be, const shvi::ui::Style& st) {
     const long turned = fcWheel_.exchange(0); drWheel_ += turned; const int notch = static_cast<int>(drWheel_ / 120); drWheel_ -= notch * 120L;
     const float y0 = T + tab + 0.008f, yEnd = 0.992f;
     drWant_.clear();
+    std::vector<std::array<float, 2>> marks;
     bool grid = false; float gx = 0, gy = 0, gw = 0, gh = 0;
-    if (notch && mouse && !DropOver(px, py)) { if (oe_.pull == OH_NONE) FcPace(notch), oe_.note = "Camera speed " + std::to_string(static_cast<int>(FcVal("leo.freespeed", 15.0f))) + " m/s", oe_.out = now + 900; }
+    if (notch && (mouse || oe_.look) && !DropOver(px, py)) { if (oe_.pull == OH_NONE) FcPace(notch), oe_.note = "Camera speed " + std::to_string(static_cast<int>(FcVal("leo.freespeed", 15.0f))) + " m/s", oe_.out = now + 900; }
     if (drTab_ == 0) {
         if (drStale_) DrFilter();
         if (drType_) DrKeys(now);
         const float cx = 0.010f, cw = 0.170f, rh = 0.0262f; const int rows = static_cast<int>((yEnd - y0) / rh);
-        struct Row { int kind, i; }; std::vector<Row> list{{0, 0}};
+        struct Row { int kind, i; }; std::vector<Row> list{{0, 0}, {3, 0}};
         for (int i = 0; i < static_cast<int>(drCats_.size()); ++i) { list.push_back({1, i}); if (drOpen_ == i) for (int g = drCats_[static_cast<std::size_t>(i)].first; g < drCats_[static_cast<std::size_t>(i)].first + drCats_[static_cast<std::size_t>(i)].count; ++g) list.push_back({2, g}); }
         const int most = std::max(0, static_cast<int>(list.size()) - rows);
         if (notch && in(0, T, cx + cw + 0.008f, 1 - T)) drCatScroll_ -= notch * 2;
         drCatScroll_ = std::clamp(drCatScroll_, 0, most);
         for (int r = 0; r < rows && r + drCatScroll_ < static_cast<int>(list.size()); ++r) {
             const Row q = list[static_cast<std::size_t>(r + drCatScroll_)]; const float y = y0 + rh * static_cast<float>(r), ix = cx + (q.kind == 2 ? 0.018f : 0.006f);
-            const bool hot = in(cx, y, cw, rh), on = q.kind == 0 ? drCat_ < 0 && drOpen_ < 0 : q.kind == 1 ? drOpen_ == q.i && drCat_ < 0 : drCat_ == q.i;
+            const bool hot = in(cx, y, cw, rh), on = q.kind == 3 ? drFilter_ == "scripts" : q.kind == 0 ? drCat_ < 0 && drOpen_ < 0 && drFilter_ != "scripts" : q.kind == 1 ? drOpen_ == q.i && drCat_ < 0 : drCat_ == q.i;
             if (on) box(cx, y + 0.001f, cw, rh - 0.002f, 0.006f, Color{kOn.r, kOn.g, kOn.b, 70}); else if (hot) box(cx, y + 0.001f, cw, rh - 0.002f, 0.006f, Color{255, 255, 255, 16});
-            std::string name = q.kind == 0 ? "All objects" : q.kind == 1 ? drCats_[static_cast<std::size_t>(q.i)].name : std::string(kPropGroups[q.i]);
+            std::string name = q.kind == 3 ? "With scripts" : q.kind == 0 ? "All objects" : q.kind == 1 ? drCats_[static_cast<std::size_t>(q.i)].name : std::string(kPropGroups[q.i]);
             if (q.kind == 2) { if (const auto c = name.find(':'); c != std::string::npos) name = name.substr(std::min(c + 2, name.size())); if (!name.empty()) name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0]))); }
             text(fit(name, cw - 0.030f, 0.205f, q.kind != 2), ix, y + (rh - high(0.205f)) * 0.5f, 0.205f, on ? kText : q.kind == 2 ? kDim : kText, q.kind != 2);
             if (q.kind == 1) text(drOpen_ == q.i ? "-" : "+", cx + cw - 0.010f, y + (rh - high(0.22f)) * 0.5f, 0.22f, kDim, true, shvi::ui::Align::Center);
             if (hot && press) {
                 drFilter_.clear(), drType_ = false, drStale_ = true;
-                if (q.kind == 0) drCat_ = drOpen_ = -1; else if (q.kind == 1) { if (drOpen_ == q.i && drCat_ < 0) drOpen_ = -1; else drOpen_ = q.i; drCat_ = -1; } else drCat_ = drCat_ == q.i ? -1 : q.i;
+                if (q.kind == 0) drCat_ = drOpen_ = -1; else if (q.kind == 3) drCat_ = drOpen_ = -1, drFilter_ = "scripts"; else if (q.kind == 1) { if (drOpen_ == q.i && drCat_ < 0) drOpen_ = -1; else drOpen_ = q.i; drCat_ = -1; } else drCat_ = drCat_ == q.i ? -1 : q.i;
             }
         }
         if (most > 0) { const float h = yEnd - y0, k = h * static_cast<float>(rows) / static_cast<float>(list.size()); box(cx + cw + 0.002f, y0 + (h - k) * static_cast<float>(drCatScroll_) / static_cast<float>(most), 0.0022f, k, 0.002f, Color{255, 255, 255, 46}); }
@@ -328,6 +338,7 @@ void DropDraw(shvi::ui::Backend& be, const shvi::ui::Style& st) {
             if (drPick_ == it) sh::Ring(L, x1, y, sidew, side, 0.008f, 0.0018f, kOn, kOn, asp, 6);
             if (hashNs_ >= 0) if (const auto f = drItems_.find(DrKey(it)); f == drItems_.end() || f->second.px.empty()) text(f != drItems_.end() && f->second.state == -1 ? "No picture" : "Loading", x1 + sidew * 0.5f, y + side * 0.5f - high(0.17f) * 0.5f, 0.17f, Color{110, 115, 130, 255}, false, shvi::ui::Align::Center);
             text(fit(DrPretty(kPropsAll[it].name), pw - 0.004f, 0.172f), x + pw * 0.5f, y + side + 0.003f, 0.172f, hot || drPick_ == it ? kText : kDim, false, shvi::ui::Align::Center);
+            if (hashNs_ >= 0 && PuFind(DrKey(it))) marks.push_back({x1 + sidew - 0.003f, y + 0.004f});
             if (hot && press) {
                 if (drClick_ == it && now < drClickAt_ + 350) { DrDropAt(it, 0.5f, 0.34f); drClick_ = -1; } else drClick_ = it, drClickAt_ = now;
                 drPick_ = it, drDrag_ = 1, drDragItem_ = it, drDragX_ = px, drDragY_ = py, drType_ = false;
@@ -355,6 +366,7 @@ void DropDraw(shvi::ui::Backend& be, const shvi::ui::Style& st) {
             if (it.mesh) { char b[90]; std::snprintf(b, sizeof(b), "%.2f x %.2f x %.2f m", it.mesh->mx[0] - it.mesh->mn[0], it.mesh->mx[1] - it.mesh->mn[1], it.mesh->mx[2] - it.mesh->mn[2]); info = b; }
             text(fit(info, bw, 0.19f), bx, y0 + bh + 0.026f, 0.19f, kDim);
             text(fit("Drag it into the world, or double click", bw, 0.19f), bx, y0 + bh + 0.041f, 0.19f, kDim);
+            if (const PropUse* u = PuFind(k)) text(fit(PuText(*u), bw, 0.20f, true), bx, y0 + bh + 0.057f, 0.20f, kOn, true);
             if (!drBig_) text(it.state == -1 ? "No picture" : "Loading", bx + bw * 0.5f, y0 + bh * 0.5f - 0.007f, 0.20f, kDim, false, shvi::ui::Align::Center);
         }
     } else {
@@ -394,6 +406,8 @@ void DropDraw(shvi::ui::Backend& be, const shvi::ui::Style& st) {
     const auto image = [](int slot, float x, float y, float w, float h, std::uint32_t c) { shvi::invoke<void>(shvi::sdk::EngineHash("UI_DRAW_IMAGE"), slot, x, y, x + w, y, x + w, y + h, x, y + h, c); };
     if (grid && drAtlasW_) image(4, gx, gy, gw, gh, 0xFFFFFFFFu);
     if (grid && drBig_) { const float h = 0.204f, w = h / asp; image(5, 0.806f + (0.184f - w) * 0.5f, y0 + 0.004f, w, h, 0xFFFFFFFFu); }
+    for (const auto& m : marks) { const float bw = shvi::ui::TextWidth("Scripts", 0.150f, st.boldFont, st) + 0.008f, bh = 0.0165f; box(m[0] - bw, m[1], bw, bh, 0.005f, kOn), text("Scripts", m[0] - bw * 0.5f, m[1] + (bh - high(0.150f)) * 0.5f, 0.150f, st.textSelected, true, shvi::ui::Align::Center); }
+    if (!marks.empty()) shvi::ui::Submit(be, L), L.clear();
     if (drDrag_) {
         if (drDrag_ == 1 && std::hypot((px - drDragX_) * asp, py - drDragY_) > 0.012f) drDrag_ = 2;
         if (drDrag_ == 2) {
@@ -407,7 +421,7 @@ void DropDraw(shvi::ui::Backend& be, const shvi::ui::Style& st) {
         const bool by = oe_.pull != OH_NONE; const float w = shvi::ui::TextWidth(note, 0.24f, st.boldFont, st) + 0.020f, h = 0.032f, x = by ? std::min(px + 0.014f, 0.99f - w) : 0.5f - w * 0.5f, y = by ? std::max(0.01f, py - 0.045f) : kDrTop - 0.088f;
         box(x, y, w, h, 0.010f, Color{15, 16, 21, 235}), text(note, x + w * 0.5f, y + (h - high(0.24f)) * 0.5f, 0.24f, kText, true, shvi::ui::Align::Center);
     }
-    if (op_.in && !oe_.look) { const float h = 0.012f, w = h / asp; box(op_.x - w * 0.5f, op_.y - h * 0.5f, w, h, h * 0.5f, Color{255, 255, 255, 235}); sh::Ring(L, op_.x - w * 0.5f, op_.y - h * 0.5f, w, h, h * 0.5f, 0.002f, st.accent, st.accent2, asp); }
+    if (op_.in) { const float h = 0.012f, w = h / asp; box(op_.x - w * 0.5f, op_.y - h * 0.5f, w, h, h * 0.5f, Color{255, 255, 255, 235}); sh::Ring(L, op_.x - w * 0.5f, op_.y - h * 0.5f, w, h, h * 0.5f, 0.002f, st.accent, st.accent2, asp); }
     shvi::ui::Submit(be, L);
 }
 private:

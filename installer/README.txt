@@ -11,6 +11,8 @@ In the LMB launcher, leave Clean Session off, because it starts the game without
 
 cnf: the installer finds it and asks. If not, paste the folder that has launch.cmd in it.
 VYNE goes in cnf's bin folder. For a new cnf build (a new folder), run the installer again.
+It also makes the NPC clothes, hair and tattoos from your own game. That takes a few minutes and 3 GB of free space.
+They need the unchanged game files of 1.0.2.1. They go in cnf's bin\vyne\VYNE\clothes and in pack\wardrobe000 in the GTA 6 folder.
 
 WARP: start the game with Warp once first. Then paste the folder that has Play.exe in it.
 VYNE goes in %LOCALAPPDATA%\warp-hustler\program\mods. In Warp, Play with mods has to be on.
@@ -26,7 +28,7 @@ Remove it: bash LINUX-ONLY.sh --uninstall
 FILES
 Windows uses INSTALL-VYNE.cmd, UNINSTALL-VYNE.cmd, install-vyne.ps1, plugins and vise.
 Linux uses LINUX-ONLY.sh and pengvin.
-cnf uses cnf and plugins, on Windows and Linux.
+cnf uses cnf and plugins, on Windows and Linux, and clothes on Windows.
 
 UPDATING
 Close the game and run the installer of the new version. Your settings stay.
@@ -46,7 +48,7 @@ On Warp the same, into %LOCALAPPDATA%\warp-hustler\program\mods.
 On cnf: copy cnf\XINPUT1_4.dll next to cnf.exe, make a folder "vyne" there and copy the VYNE folder from plugins into it.
 Linux: copy the folder pengvin/vyne into PengVIn's mods folder and switch VYNE on in the launcher under Mods.
 
-Nothing goes in the GTA 6 folder. If VYNE or another trainer.asi is still in a "shvi" folder there, move it out.
+Apart from the NPC clothes on cnf, nothing goes in the GTA 6 folder. If VYNE or another trainer.asi is still in a "shvi" folder there, move it out.
 UNINSTALL-VYNE.cmd takes VYNE out again.
 
 VYNE runs on VISE by letilav0 (MIT, github.com/letilav0/VISE). Credits and licences are in the LICENSES folder.

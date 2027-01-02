@@ -54,6 +54,9 @@ std::atomic<bool> g_rootFilter{false};
 std::mutex g_typedLock;
 std::string g_typed;
 std::atomic<bool> g_keyUsed{false};
+bool WardSearchStep(unsigned long long scr, bool mayType, std::string& chars);
+bool g_wardTyping = false;
+std::string g_wardChars;
 void OnKey(std::uint32_t vk, int isDown, void* user) {
     if (isDown) g_keyUsed = true;
     if (g_searching.load()) {
@@ -1381,6 +1384,7 @@ void ScriptMain(void*) {
                     else t.BrowseChar(ch);
                     continue;
                 }
+                if (g_wardTyping && !t.Searching() && !t.Browsing()) { g_wardChars += static_cast<char>(ch); continue; }
                 if (!t.Searching() && !t.Browsing() && t.VsTyping()) {
                     if (ch == 0x1B) t.VsType(false);
                     else if (ch == 0x08) t.VsBack();
@@ -1414,7 +1418,7 @@ void ScriptMain(void*) {
         for (ui::Action a; (a = g_input.Pop()) != ui::Action::None;) actions.push_back(a);
         g_input.SetOpenKey(static_cast<std::uint32_t>(t.HkMenuKey()));
         const bool capturing = t.HkCapturing();
-        const unsigned ownKeys = t.HkTick(t.Searching() || t.DropOn() || t.Browsing() || t.RootSearchActive() || GetTickCount64() < g_hush.load(), menu->IsOpen(), HkRow(*menu));
+        const unsigned ownKeys = t.HkTick(g_wardTyping || t.Searching() || t.DropOn() || t.Browsing() || t.RootSearchActive() || GetTickCount64() < g_hush.load(), menu->IsOpen(), HkRow(*menu));
         if (ownKeys & 1u) actions.push_back(ui::Action::Open);
         g_pad.Poll(now, menu->IsOpen(), t.Browsing() ? Pad::Browser : t.Searching() ? Pad::Box : t.RootSearchActive() ? Pad::Bar : Pad::Walk, static_cast<unsigned>(t.HkMenuPad()), actions);
         if (capturing || t.HkCapturing()) g_pad.mute = true;
@@ -1453,7 +1457,8 @@ void ScriptMain(void*) {
         if (t.RootSearchActive() && !t.OnRoot(*menu)) t.RootSearchSetActive(false);
         if (t.ConsumeInlineDirty()) t.RebuildRoot(*menu);
         if (t.TakeJump(*menu)) api()->log("trainer: feature search: jumped to the option");
-        g_rootFilter = t.RootSearchActive();
+        g_wardTyping = WardSearchStep(t.WardScreen(), !menu->IsOpen() && !t.Searching() && !t.Browsing() && !g_pad.recent, g_wardChars);
+        g_rootFilter = t.RootSearchActive() || g_wardTyping;
         {
             static bool f5 = false;
             const bool down = (ownKeys & 2u) != 0;
@@ -1476,7 +1481,7 @@ void ScriptMain(void*) {
         if (menu->IsOpen()) t.BlockButtonA();
         if (menu->IsOpen() && !t.RootSearchActive()) t.BlockMenuNavKeys();
         static std::uint64_t typedAt = 0;
-        const bool typing = t.Searching() || t.DropOn() || t.Browsing() || t.RootSearchActive() || t.HkCapturing() || now < g_hush.load();
+        const bool typing = t.Searching() || t.DropOn() || t.Browsing() || t.RootSearchActive() || g_wardTyping || t.HkCapturing() || now < g_hush.load();
         if (typing) typedAt = now, g_forward = 0, g_back = 0;
         else if (typedAt) {
             bool held = false;
@@ -4895,6 +4900,7 @@ unsigned ScriptRootNow() {
     return vicat::SnapRead(&t, t, 8) && vicat::SnapRead(&c, t + 0x1478, 8) && c && vicat::SnapRead(&thr, c + 8, 8) && vicat::ThreadCheck(thr, &root) ? root : 0u;
 }
 #include "trainer_gunshopvm.inc"
+#include "trainer_wardsearchvm.inc"
 #include "trainer_mechownvm.inc"
 void ShopShow(void* ctx) {
     static std::atomic<long long> next{0};
@@ -4937,8 +4943,9 @@ void MechLight(float* v, unsigned char* base) {
     static bool said = false;
     static float mix = 0.0f;
     const unsigned long long now = GetTickCount64();
-    const bool menu = wardhook::menuUp.load(std::memory_order_relaxed) != 0;
-    if (!menu && !wardhook::mechHoldSince.load(std::memory_order_relaxed)) {
+    const int shop = wardhook::soUp.load(std::memory_order_relaxed);
+    const bool menu = wardhook::menuUp.load(std::memory_order_relaxed) != 0 || shop == 2;
+    if (!menu && !shop && !wardhook::mechHoldSince.load(std::memory_order_relaxed)) {
         up = 0, said = false, mix = 0.0f;
         if (now - took > 1000) took = now, std::memcpy(before, v, sizeof(before)), have = true;
         return;
@@ -4949,7 +4956,7 @@ void MechLight(float* v, unsigned char* base) {
     if (!said && now > up + 1500) {
         said = true;
         char b[420];
-        int n = std::snprintf(b, sizeof(b), "trainer: mechanic light: %.1f h, look %d x %.2f, exposure %.2f %.2f (%.2f..%.2f), before %.2f %.2f (%.2f..%.2f); changed:", h,
+        int n = std::snprintf(b, sizeof(b), "trainer: %s light: %.1f h, look %d x %.2f, exposure %.2f %.2f (%.2f..%.2f), before %.2f %.2f (%.2f..%.2f); changed:", shop ? "shop" : "mechanic", h,
                               *reinterpret_cast<int*>(base + 0x0AB4BB04u), *reinterpret_cast<float*>(base + 0x0AB4BB08u), v[794], v[795], v[796], v[797], before[794], before[795], before[796], before[797]);
         for (int i = 0; i < kVars && n > 0 && n < 390; ++i) if (std::fabs(v[i] - before[i]) > 0.02f + 0.1f * std::fabs(before[i])) n += std::snprintf(b + n, sizeof(b) - static_cast<std::size_t>(n), " %d", i);
         shvi::api()->log(b);
@@ -4958,7 +4965,7 @@ void MechLight(float* v, unsigned char* base) {
     const auto back = [&](int from, int to) { for (int i = from; i <= to; ++i) if (std::isfinite(before[i])) v[i] += (before[i] - v[i]) * mix; };
     back(753, 797), back(805, 813);
     for (int i : {5, 75, 76, 286, 391, 648, 699, 700, 701, 1075, 1097, 1098, 1100, 1101, 1136, 1137, 1139, 1141}) back(i, i);
-    v[795] += skyhook::mechAdd.load(std::memory_order_relaxed) * mix;
+    if (!shop) v[795] += skyhook::mechAdd.load(std::memory_order_relaxed) * mix;
 }
 void (*g_rainOrig)(unsigned char*) = nullptr;
 volatile float* g_rainSpeed = nullptr;
@@ -5234,6 +5241,7 @@ void GunWorn() {
     if (said < 20) ++said, shvi::api()->log(ok ? "trainer: gun screen: the items page lists what you wear" : "trainer: gun screen: worn things: not written");
 }
 void WardTimer(void* ctx) {
+    if (g_seAsk.load(std::memory_order_relaxed) && !t_wardBusy) SearchAsk(ctx);
     GunHold();
     if (wardhook::gunWorn.load(std::memory_order_relaxed) && !t_wardBusy) GunWorn();
     if (wardhook::gunList.load(std::memory_order_relaxed) && !t_wardBusy) GunSort();
@@ -5297,6 +5305,11 @@ struct WaitSpot { unsigned at; unsigned char was[6], now[6]; };
 constexpr WaitSpot kWait[3] = {{0x5A875u, {0xf6, 0xc2, 0x3d, 0x33, 0xa7, 0xb6}, {0xf6, 0xc2, 0x65, 0xc6, 0xa7, 0xb6}},
                                {0x5E9E73u, {0xf6, 0xc2, 0x55, 0xf1, 0xa7, 0xb6}, {0xf6, 0xc2, 0x59, 0xb5, 0xa7, 0xb6}},
                                {0x6B1BE7u, {0xf6, 0xc2, 0x55, 0xf1, 0xa7, 0xb6}, {0xf6, 0xc2, 0x59, 0xb5, 0xa7, 0xb6}}};
+constexpr WaitSpot kCamSpot[4] = {{0x58203u, {0xf6, 0xc2, 0x14, 0x63, 0x45, 0xc1}, {0xf6, 0xc2, 0x52, 0xe9, 0xaa, 0xeb}},
+                              {0x57E89u, {0xf6, 0xc2, 0xc1, 0x0e, 0x37, 0x91}, {0xf6, 0xc2, 0x30, 0x28, 0x64, 0x91}},
+                              {0x5802Bu, {0xf6, 0xc2, 0xa2, 0xfa, 0x14, 0xd3}, {0xf6, 0xc2, 0xa7, 0x54, 0xbf, 0x14}},
+                              {0x57F0Bu, {0xf6, 0xc2, 0x3e, 0x62, 0xca, 0x59}, {0xf6, 0xc2, 0xcf, 0xcd, 0xe2, 0x71}}};
+bool g_camSpots = false;
 std::atomic<unsigned long long> g_waitCode{0};
 unsigned g_waitPts = 3500;
 void WaitBytes(const WaitSpot& s, unsigned char out[6]) {
@@ -5330,6 +5343,10 @@ bool WaitPatch(unsigned long long prog) {
     if (ok) {
         g_waitCode.store(code), g_waitPts = 3500;
         for (const WaitSpot& s : kWait) ok = vicat::SnapWrite(code + s.at, s.now, 6) && ok;
+        g_camSpots = true;
+        for (const WaitSpot& s : kCamSpot) { unsigned char a[6] = {}; g_camSpots = g_camSpots && vicat::SnapRead(a, code + s.at, 6) && !std::memcmp(a, s.was, 6); }
+        if (g_camSpots) for (const WaitSpot& s : kCamSpot) vicat::SnapWrite(code + s.at, s.now, 6);
+        shvi::api()->log(g_camSpots ? "trainer: wardrobe camera: gloves on the hand, our tabs on the whole body" : "trainer: wardrobe camera: the script differs, not changed");
     }
     shvi::api()->log(ok ? "trainer: screen wait: 60 s to load instead of 7, 9 times the work per frame" : "trainer: screen wait: the script differs, not changed");
     return ok;
@@ -5363,6 +5380,11 @@ void WaitRestore() {
         WaitBytes(s, w);
         if (vicat::SnapRead(a, code + s.at, 6) && !std::memcmp(a, w, 6)) vicat::SnapWrite(code + s.at, s.was, 6);
     }
+    if (g_camSpots) for (const WaitSpot& s : kCamSpot) {
+        unsigned char a[6] = {};
+        if (vicat::SnapRead(a, code + s.at, 6) && !std::memcmp(a, s.now, 6)) vicat::SnapWrite(code + s.at, s.was, 6);
+    }
+    g_camSpots = false;
     shvi::api()->log("trainer: screen wait: the game's own again");
 }
 void OwnRestore() {
@@ -5646,6 +5668,7 @@ std::atomic<unsigned> g_visForced{0}, g_tunForced{0};
 bool WardIdLive(unsigned id) {
     if (wardtabs::ShopItem(id)) return true;
     if (wardhook::unlockOn.load(std::memory_order_relaxed) < 0 || GetTickCount() >= wardhook::unlockUntil.load(std::memory_order_relaxed)) return false;
+    if (const auto* pk = wardhook::packIds.load(std::memory_order_acquire); pk && std::binary_search(pk->begin(), pk->end(), id)) return true;
     const auto* v = g_wardIds.load(std::memory_order_acquire);
     return v && std::binary_search(v->begin(), v->end(), id);
 }

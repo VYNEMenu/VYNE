@@ -1,4 +1,4 @@
-# VYNE v1.0.8
+# VYNE v1.0.9
 
 <p align="center">
   <img src="docs/images/menu.png" alt="VYNE, the story mode toolkit: Main menu, Player, Vehicle, Weapons, Teleport, World and Weather" width="100%">
@@ -54,6 +54,8 @@ What changed in each version is in the [changelog](CHANGELOG.md).
 **Warp:** start the game with Warp once before you install. Then run the installer and paste the folder that has `Play.exe` in it. VYNE goes in Warp's mods folder, `%LOCALAPPDATA%\warp-hustler\program\mods`. In Warp, **Play with mods** has to be on (the **Mods** button on the Play page).
 
 **cnf:** the installer finds it and asks. If it does not, paste the folder that has `launch.cmd` in it. VYNE goes in `bin\vyne`, with one file next to `cnf.exe` (`XINPUT1_4.dll`) that starts it. The keyboard and mouse patch for cnf keeps working next to it; if you add that patch later, run the installer once more. A new cnf build comes in a new folder, so run the installer again for that one.
+
+On cnf the installer also makes the NPC clothes, hair and tattoos from your own game. That takes a few minutes and needs 3 GB of free space while it runs. They go in `bin\vyne\VYNE\clothes` and in `pack\wardrobe000` in your GTA 6 folder; no file of the game is changed, and the uninstaller takes them out again.
 
 **Updating:** close the game and run `INSTALL-VYNE.cmd` again. Your settings stay.
 
@@ -120,6 +122,7 @@ VYNE has code or data from these projects:
 
 - **ScriptHook VI** by modpapi and contributors: the base VYNE runs on
 - **[Kerosene](https://kerosene.gg)** by ACDevkit and contributors: tornado and earthquake (Gamen0ut), bank vaults (Syarx), shop screens that open anywhere (D-E-N-U, Solilord)
+- **[Leonida Outfitters](https://github.com/SirReborn/leonida-outfitters)** by SirReborn, used with permission: the NPC clothes, outfits, hair and tattoos
 - **Menyoo DX12** by joeplenty
 - **VIper** by viper-community, **ExtendedShops** by iMex6K, **Z-ROX / Modmee** by KLVS and contributors
 - **gta6-mission-replay** by PhialsBasement

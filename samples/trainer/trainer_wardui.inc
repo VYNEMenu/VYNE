@@ -46,11 +46,77 @@ static long long __fastcall D_ui(std::uint32_t id, unsigned char* out) {
     }
     return r;
 }
+using TileFn = void (__fastcall*)(std::uint32_t*);
+static TileFn o_tile = nullptr;
+static std::atomic<int> g_tileTurn{0};
+static std::atomic<unsigned> g_tilesTurned{0};
+static thread_local bool t_tile = false;
+static void* TurnedTile(void* r) {
+    if (!t_tile || !r) return r;
+    static thread_local unsigned char e[32], layer[88];
+    std::memcpy(e, r, 32);
+    const unsigned char* l = *reinterpret_cast<unsigned char**>(e + 16);
+    if (!l) return r;
+    std::memcpy(layer, l, 88);
+    *reinterpret_cast<std::uint32_t*>(layer + 0x44) ^= 0x88u;
+    *reinterpret_cast<unsigned char**>(e + 16) = layer;
+    g_tilesTurned.fetch_add(1, std::memory_order_relaxed);
+    return e;
+}
+static void __fastcall D_tile(std::uint32_t* a) {
+    const bool was = t_tile;
+    t_tile = g_tileTurn.load(std::memory_order_acquire) == 1;
+    o_tile(a);
+    t_tile = was;
+}
+static DWORD WINAPI TileLook(void*) {
+    wchar_t f[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, f, MAX_PATH);
+    wchar_t* cut = std::wcsrchr(f, L'\\');
+    if (!cut || cut - f > MAX_PATH - 20) return 0;
+    wcscpy_s(cut + 1, static_cast<std::size_t>(f + MAX_PATH - cut - 1), L"shaders.bin");
+    const HANDLE h = CreateFileW(f, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    LARGE_INTEGER size{};
+    int got = 0;
+    if (h != INVALID_HANDLE_VALUE && GetFileSizeEx(h, &size) && size.QuadPart > 0) {
+        static const unsigned char want[3][20] = {
+            {0x44, 0x58, 0x42, 0x43, 0x8f, 0x94, 0xec, 0x9b, 0xee, 0x9e, 0xc8, 0xa3, 0x49, 0x68, 0x12, 0x88, 0x42, 0xe2, 0xb4, 0x92},
+            {0x44, 0x58, 0x42, 0x43, 0xdf, 0x67, 0x64, 0xb3, 0xc9, 0x95, 0x9d, 0x08, 0x92, 0x05, 0x78, 0xae, 0x51, 0x61, 0x62, 0x0a},
+            {0x44, 0x58, 0x42, 0x43, 0x23, 0x6d, 0x82, 0x4d, 0xda, 0xa2, 0x15, 0x36, 0x2f, 0xd2, 0xe7, 0xc9, 0x51, 0x5b, 0x5c, 0xa4}};
+        static const long long at[3] = {33194080, 65707952, 6146112};
+        const auto read = [&](long long where, unsigned char* to, DWORD n) -> DWORD {
+            OVERLAPPED o{};
+            o.Offset = static_cast<DWORD>(where), o.OffsetHigh = static_cast<DWORD>(where >> 32);
+            DWORD r = 0;
+            return ReadFile(h, to, n, &r, &o) ? r : 0;
+        };
+        unsigned char b[20];
+        for (int i = 0; i < 3; ++i) got += read(at[i], b, 20) == 20 && !std::memcmp(b, want[i], 20);
+        if (got < 3) {
+            got = 0;
+            bool have[3] = {};
+            std::vector<unsigned char> buf(4u << 20);
+            for (long long p = 0; p < size.QuadPart && got < 3; p += static_cast<long long>(buf.size()) - 64) {
+                const DWORD n = read(p, buf.data(), static_cast<DWORD>(buf.size()));
+                for (DWORD k = 0; k + 20 <= n; k += 4)
+                    if (*reinterpret_cast<const std::uint32_t*>(buf.data() + k) == 0x43425844u)
+                        for (int i = 0; i < 3; ++i) if (!have[i] && !std::memcmp(buf.data() + k, want[i], 20)) have[i] = true, ++got;
+                if (n < buf.size()) break;
+            }
+        }
+    }
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    g_tileTurn.store(got == 3 ? 1 : 2, std::memory_order_release);
+    char t[160];
+    std::snprintf(t, sizeof(t), "trainer: shop tiles: %d of cnf's 3 tile programs read the colour switch backwards: %s", got, got == 3 ? "the menu turns it back" : "nothing to do");
+    LogLine(t);
+    return 0;
+}
 static void* __fastcall D_sw1(std::uint32_t id) {
     void* r = o_sw1(id);
-    if (r) return r;
+    if (r) return TurnedTile(r);
     const UiExtra* x = UiOf(id);
-    return x && x->swatch ? o_sw1(x->swatch) : nullptr;
+    return x && x->swatch ? TurnedTile(o_sw1(x->swatch)) : nullptr;
 }
 static void* __fastcall D_sw2(std::uint32_t id) {
     void* r = o_sw2(id);
@@ -98,6 +164,20 @@ static int UiHooks() {
     if (put(0x035E4200u, kSw1, sizeof(kSw1), reinterpret_cast<void*>(&D_sw1), reinterpret_cast<void**>(&o_sw1))) got |= 2;
     if (put(0x035E4320u, kSw2, sizeof(kSw2), reinterpret_cast<void*>(&D_sw2), reinterpret_cast<void**>(&o_sw2))) got |= 4;
     return got;
+}
+static void TileFix() {
+    static bool done = false;
+    if (done || !g_base) return;
+    done = true;
+    wchar_t f[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, f, MAX_PATH);
+    const wchar_t* name = std::wcsrchr(f, L'\\');
+    if (_wcsicmp(name ? name + 1 : f, L"cnf.exe")) return;
+    static const unsigned char kTile[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x48, 0x01, 0, 0};
+    unsigned char* p = g_base + 0x035E2060u;
+    const bool ok = (UiHooks() & 2) && !std::memcmp(p, kTile, sizeof(kTile)) && MH_CreateHook(p, reinterpret_cast<void*>(&D_tile), reinterpret_cast<void**>(&o_tile)) == MH_OK && vyhook::On(p) == MH_OK;
+    if (!ok) { LogLine("trainer: shop tiles: cnf, the colour fix could not be placed"); return; }
+    if (const HANDLE t = CreateThread(nullptr, 0, &TileLook, nullptr, 0, nullptr)) CloseHandle(t);
 }
 static void MechNames(const std::vector<std::pair<unsigned, std::string>>& names, unsigned donor) {
     if (!g_base || !TextHook()) return;

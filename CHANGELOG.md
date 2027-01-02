@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.0.9
+
+*New*
+- **NPC clothes, hair and tattoos on cnf (Windows)**: the clothes, full outfits, hairstyles and tattoos of the people in the game, in the game's own wardrobe, hair salon and tattoo shop. With the tabs **NPC**, **NPC Outfits**, **Retro Characters**, **Extras** and **Search**. Nothing of the game is downloaded: the installer makes them from your own game, which takes a few minutes. They are based on [Leonida Outfitters](https://github.com/SirReborn/leonida-outfitters) by SirReborn, used with permission. For story mode.
+- **Unlock all map markers** and **Every place on the map**: World > Map, or the quick command `allmarkers`.
+- **Object Dropper**: objects that people can use, like a seat or a sink, have a **Scripts** badge.
+
+*Changed*
+- **Hair**: hairstyles made for women also fit men, and the other way around.
+- **Wardrobe, hair salon and tattoo shop opened anywhere**: lamps light you up where it is dark.
+- **Interiors**: a teleport puts you inside, not on the roof.
+- **Throwing**: more things from Items + Money have their throw.
+- **Object Dropper**: the lines around an object stay on it.
+
+*Fixed*
+- **Remove car tracker** could crash the game.
+
+*Good to know*
+- The clothes need the unchanged files of game build 1.0.2.1, 3 GB of free space while they are made and about 550 MB after that. Without that, VYNE is installed without them.
+- They are for cnf on Windows for now. The other builds and Linux come later.
+- Not all of this is tried in the game yet. Tell us in the [issues](https://github.com/VYNEMenu/VYNE/issues) what does not work.
+
 ## 1.0.8
 
 *New*

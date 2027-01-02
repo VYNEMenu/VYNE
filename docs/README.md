@@ -2,7 +2,7 @@
 
 <p align="center"><img src="images/home.png" alt="The VYNE main menu" width="380"></p>
 
-Every feature in VYNE 1.0.8, one page for each category in the menu. For installing and the keys see the [README](../README.md).
+Every feature in VYNE 1.0.9, one page for each category in the menu. For installing and the keys see the [README](../README.md).
 
 | Page | What is in it |
 |---|---|

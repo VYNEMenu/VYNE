@@ -620,6 +620,10 @@ extern "C" __declspec(dllexport) int shvi_core_start() {
 static void* g_titleBase = nullptr;
 static std::uint64_t g_titleSize = 0;
 extern "C" __declspec(dllexport) std::uint32_t __cdecl shvi_world(const shvi::worldfx::Look* look) { return shvi::worldfx::Submit(look); }
+extern "C" __declspec(dllexport) std::uint32_t __cdecl shvi_figure(const shvi::worldfx::Body* body) { return shvi::worldfx::SubmitFigure(body); }
+extern "C" __declspec(dllexport) std::uint32_t __cdecl shvi_figure_page(const std::uint32_t* texels, std::uint32_t w, std::uint32_t h) { return shvi::worldfx::FigurePage(texels, w, h); }
+extern "C" __declspec(dllexport) std::uint32_t __cdecl shvi_figure_on() { return shvi::worldfx::WantsFigure() ? 1u : 0u; }
+extern "C" __declspec(dllexport) std::uint32_t __cdecl shvi_wire(const shvi::worldfx::Piece* pieces, std::uint32_t many) { return shvi::worldfx::SubmitWires(pieces, many); }
 extern "C" __declspec(dllexport) void* __cdecl shvi_title_base(std::uint64_t* size) {
     if (size) *size = g_titleSize;
     return g_titleBase;

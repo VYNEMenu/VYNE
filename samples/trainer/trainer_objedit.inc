@@ -10,11 +10,12 @@ struct ObjEdit {
     Vec3 wasAt{}, wasAx[3]{}; float wasWide = 1.0f, wasHigh = 1.0f; bool back = false;
     int hot = OH_NONE, pull = OH_NONE; float from = 0, spin = 0; Vec3 grab{}; float gx = 0, gy = 0, px0 = 0, py0 = 0; bool moved = false;
     std::uint64_t end = 0, hoverAt = 0, out = 0;
-    unsigned keys = 0, pad = 0xFFFFu; bool lmb = false, look = false; POINT lookFrom{};
+    unsigned keys = 0, pad = 0xFFFFu; bool lmb = false, look = false, rmb = false, began = false; std::uint64_t rAt = 0; POINT lookFrom{};
     int mode = 0;
     std::string note;
 };
 ObjEdit oe_;
+bool oeEnter_ = false;
 struct OeGone { Ref r; std::uint64_t from, next; int tries; bool car; };
 std::vector<OeGone> oeGone_;
 bool OeWanted() { const Feature* f = Find("obj.editor"); return f && f->on; }
@@ -446,7 +447,7 @@ void OePull(const Vec3& dir, float px, float py) {
 bool OeStep(std::uint64_t now, bool menu, FcButtons* pad, float dt) {
     (void)dt;
     wardhook::dropOn.store(OeOn());
-    if (!OeOn()) { if (Valid(oe_.sel)) OeLeave(); oe_.hover = Ref{}, oe_.look = false; return false; }
+    if (!OeOn()) { if (Valid(oe_.sel)) OeLeave(); oe_.hover = Ref{}, oe_.look = oe_.rmb = false, wardhook::dropLook.store(false); return false; }
     FcSteady();
     if (Valid(oe_.sel) && !A::DOES_ENTITY_EXIST(oe_.sel)) oe_.sel = Ref{}, oe_.pull = OH_NONE;
     oeCam_ = FinalCam();
@@ -458,18 +459,32 @@ bool OeStep(std::uint64_t now, bool menu, FcButtons* pad, float dt) {
     oe_.pad = b;
     const unsigned padHit = combo || !focus ? 0u : b & ~was;
     const bool rt = focus && p.ok && p.rt > 110;
-    if (p.ok && (rt || std::fabs(flypad::lx.load()) + std::fabs(flypad::ly.load()) + std::fabs(flypad::rx.load()) + std::fabs(flypad::ry.load()) > 0.2f)) drPad_ = true;
-    if (OeKey(VK_LBUTTON) || OeKey(VK_RBUTTON)) drPad_ = false;
+    float sx = 0.0f, sy = 0.0f; FcStick(&sx, &sy);
+    const bool mouse = FcMouseMoved(350), keys = OeKey('W') || OeKey('A') || OeKey('S') || OeKey('D');
+    if (p.ok && !mouse && !keys && (rt || std::fabs(flypad::lx.load()) + std::fabs(flypad::ly.load()) + std::fabs(sx) + std::fabs(sy) > 0.3f)) drPad_ = true;
+    if (OeKey(VK_LBUTTON) || OeKey(VK_RBUTTON) || mouse) drPad_ = false;
+    const bool r = focus && OeKey(VK_RBUTTON), busy = oe_.pull != OH_NONE || drDrag_;
+    if (oeEnter_) {
+        oeEnter_ = false, oe_.look = true, oe_.began = false, oe_.keys = ~0u, oe_.lmb = oe_.rmb = true, GetCursorPos(&oe_.lookFrom);
+        if (HWND w = GetForegroundWindow(); w && mny::GameFocused()) { RECT rc; POINT q; if (GetClientRect(w, &rc)) { q.x = rc.right / 2, q.y = static_cast<LONG>(rc.bottom * 0.80f); if (ClientToScreen(w, &q)) oe_.lookFrom = q; } }
+    }
+    const auto point = [&] { oe_.look = oe_.began = false, wardhook::dropLook.store(false), SetCursorPos(oe_.lookFrom.x, oe_.lookFrom.y); op_ = OePointer(); };
+    if (r && !oe_.rmb && !busy) {
+        if (oe_.look) point(); else oe_.look = oe_.began = true, oe_.rAt = now, GetCursorPos(&oe_.lookFrom), DropType(false);
+        oe_.rmb = true;
+    } else if (!r && !busy) {
+        if (oe_.began && oe_.look && now > oe_.rAt + 260) point();
+        oe_.began = oe_.rmb = false;
+    }
+    wardhook::dropLook.store(oe_.look);
+    if (oe_.look) op_ = {true, 0.5f, 0.5f};
     if (drPad_) op_ = {true, 0.5f, 0.36f};
     if (pad->leave) { pad->leave = false; if (Valid(oe_.sel)) OeLeave(); else DropLeave(); return true; }
     pad->tilt = 0.0f, pad->flat = pad->ice = pad->hud = false; if (rt) pad->pace = 1.0f;
     const bool over = DropOver(op_.x, op_.y);
-    const bool r = focus && OeKey(VK_RBUTTON);
-    if (r && !oe_.look && !over) oe_.look = true, GetCursorPos(&oe_.lookFrom);
-    if (!r && oe_.look) oe_.look = false, SetCursorPos(oe_.lookFrom.x, oe_.lookFrom.y);
-    static constexpr int kKey[] = {'C', VK_DELETE, 'Z', VK_ESCAPE, 'G', '1', '2', '3', '4'};
+    static constexpr int kKey[] = {'C', VK_DELETE, 'Z', VK_ESCAPE, 'G', '1', '2', '3', '4', VK_RETURN};
     unsigned down = 0;
-    if (focus) for (int i = 0; i < 9; ++i) down |= OeKey(kKey[i]) ? 1u << i : 0u;
+    if (focus) for (int i = 0; i < 10; ++i) down |= OeKey(kKey[i]) ? 1u << i : 0u;
     const unsigned hit = typing ? 0u : down & ~oe_.keys;
     oe_.keys = down;
     if (!typing) {
@@ -479,12 +494,13 @@ bool OeStep(std::uint64_t now, bool menu, FcButtons* pad, float dt) {
         else if (hit & 16u) OeGround();
         else if (hit & 8u) { DropLeave(); return true; }
         for (int i = 0; i < 4; ++i) if (hit & (32u << i)) oe_.mode = i;
+        if ((hit & 512u) && oe_.look) DrDropAt(drPick_ >= 0 ? drPick_ : drTiles_.empty() ? -1 : drTiles_[0], 0.5f, 0.5f);
         if (padHit & 0x1000u) DrDropAt(drPick_ >= 0 ? drPick_ : drTiles_.empty() ? -1 : drTiles_[0], 0.5f, 0.36f);
         if (drPad_ && (padHit & 0x000Fu)) DropStep((padHit & 1u ? -drCols_ : 0) + (padHit & 2u ? drCols_ : 0) - (padHit & 4u ? 1 : 0) + (padHit & 8u ? 1 : 0));
         if (padHit & 0x0080u) oe_.mode = (oe_.mode + 1) % 4;
     }
     const Vec3 dir = cam ? OeRay(op_.x, op_.y) : V(0, 1, 0);
-    const bool l = focus && (drPad_ ? rt : OeKey(VK_LBUTTON)), press = l && !oe_.lmb, free = cam && op_.in && !over && !oe_.look && !drDrag_;
+    const bool l = focus && (drPad_ ? rt : OeKey(VK_LBUTTON)), press = l && !oe_.lmb, free = cam && op_.in && !over && !drDrag_;
     oe_.lmb = l;
     if (oe_.pull != OH_NONE) {
         if (!OeLeft(oe_.sel)) oe_.pull = OH_NONE;
@@ -535,6 +551,7 @@ void OeFallTick(std::uint64_t now) {
 }
 void OeTick(std::uint64_t now) {
     OeFallTick(now);
+    PuTick(now);
     OeGoneTick(now);
     if (!oeThings_.empty()) OeSizes(); else if (placehook::thingsN.load()) placehook::thingsN.store(0);
     if (now > oeSweep_) { oeSweep_ = now + 5000; std::erase_if(oeThings_, [&](const OeThing& t) { return !OeLeft(t.r); }); }
@@ -545,6 +562,7 @@ void OeTick(std::uint64_t now) {
         const Ref r = lastSpawned_;
         CarHold(oe_.want, true);
         oe_.want = 0, grab_ = r;
+        PuPlaced(r, now);
         TakeIt(r, true, true);
         if (!oe_.drop) return;
         oe_.drop = false;

@@ -121,6 +121,10 @@ set_target_properties(vyne_start PROPERTIES OUTPUT_NAME VYNE PREFIX "" SUFFIX ".
 add_library(vyne_cnf SHARED src/loader/cnf/cnf_loader.cpp src/loader/cnf/xinput.def)
 target_link_libraries(vyne_cnf PRIVATE user32 shell32)
 set_target_properties(vyne_cnf PROPERTIES OUTPUT_NAME XINPUT1_4 PREFIX "" RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/cnf)
+add_library(vyne_clothes SHARED src/loader/clothes/src/archives.cpp)
+target_link_libraries(vyne_clothes PRIVATE minhook psapi)
+target_compile_definitions(vyne_clothes PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+set_target_properties(vyne_clothes PROPERTIES OUTPUT_NAME WardrobeStudioArchives PREFIX "")
 
 include(cmake/engine.cmake)
 

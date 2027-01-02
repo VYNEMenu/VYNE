@@ -31,6 +31,19 @@ static_assert(sizeof(Vert) == 16 && sizeof(Mark) == 64 && sizeof(Portal) == 80 &
 
 std::uint32_t Submit(const Look* look);
 bool Wants();
+struct Piece { float a[3], thick, b[3]; std::uint32_t colour; float c[3], unused; };
+static_assert(sizeof(Piece) == 48);
+std::uint32_t SubmitWires(const Piece* pieces, std::uint32_t many);
+struct WireCorner { float x, y; std::uint32_t rgba; };
+struct WireLine { float x0, y0, x1, y1; std::uint32_t rgba; float thick; };
+void Wires(std::vector<WireCorner>& tri, std::vector<WireLine>& line);
+struct Body { std::uint32_t size, corners; const void* all; const std::uint32_t* index; std::uint32_t indexes; float eye[3], right[3], up[3], ahead[3], tan_half, middle[3], shadow[4]; std::uint8_t hidden[48]; };
+static_assert(sizeof(Body) == 160);
+std::uint32_t SubmitFigure(const Body* body);
+std::uint32_t FigurePage(const std::uint32_t* texels, std::uint32_t w, std::uint32_t h);
+void FigureOff(const char* why);
+void DrawFigure(const struct Target& target);
+bool WantsFigure();
 
 struct Target {
     ID3D12Device* device;

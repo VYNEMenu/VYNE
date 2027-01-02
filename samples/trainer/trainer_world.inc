@@ -108,6 +108,9 @@ void CrackTick(std::uint64_t now) {
     }
 }
 std::vector<WorldMark> wlMarks_; float stormOn_ = 0;
+static bool WorldFigure() {
+    static const auto on = reinterpret_cast<std::uint32_t(__cdecl*)()>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"shvi_core.dll"), "shvi_figure_on"))); return on && on();
+}
 void WorldSend() {
     const WorldFn fn = WorldCall(); const WorldOwnFn own = WorldOwn();
     if (!fn && !own) return;
@@ -119,7 +122,7 @@ void WorldSend() {
     stormOn_ = std::clamp(stormOn_ + (tor_.on ? dt : -dt) * 0.6f, 0.0f, 1.0f);
     const float ob = ObSince(now);
     const bool people = !olWorld_.empty() && !hidden, portals = po_[0].on || po_[1].on, beam = ob >= 0.0f && ob < 4.2f;
-    if (!Valid(ctx_.ped) || (!people && !portals && !beam && crk_.empty() && stormOn_ <= 0.0f)) { if (wlOn_) wlOn_ = false, nothing(); return; }
+    if (!Valid(ctx_.ped) || (!people && !portals && !beam && crk_.empty() && stormOn_ <= 0.0f && (fn || (!OeOn() && !WorldFigure())))) { if (wlOn_) wlOn_ = false, nothing(); return; }
     FcSteady();
     static WorldLook l;
     l = WorldLook{};

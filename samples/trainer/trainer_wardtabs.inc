@@ -80,7 +80,7 @@ static bool Readable(const void* p, std::size_t n) {
 
 static void Leaves(CatNode* n, int depth, std::vector<CatNode*>& out) {
     if (!n || depth > 6 || !Readable(n, sizeof(CatNode))) return;
-    if (n->hash == kNodeOutfits) return;
+    if (n->hash == kNodeOutfits || n->hash == 0x5EAD0000u || (n->hash >> 16) == 0x5EAEu) return;
     if (n->ni && n->items) out.push_back(n);
     if (n->kids && n->nk && n->nk < 512 && Readable(n->kids, n->nk * sizeof(void*)))
         for (int i = 0; i < n->nk; ++i) Leaves(n->kids[i], depth + 1, out);
@@ -120,7 +120,11 @@ static std::atomic<const std::unordered_map<std::uint32_t, TextEntry*>*> g_gsMin
 static std::atomic<bool> g_gsMine{false};
 static std::vector<TextEntry> g_ownText;
 constexpr std::uint32_t kOwnLabel = 0x5EAC0000u;
+static TextEntry* SearchText(std::uint32_t label);
+static TextEntry* AllText(std::uint32_t label);
 static TextEntry* D_text(std::uint64_t* sel, std::uint32_t label, bool isHash, void* unused) {
+    if ((label >> 16) == 0x5EADu) if (TextEntry* s = SearchText(label)) return s;
+    if ((label >> 16) == 0x5EAEu) if (TextEntry* s = AllText(label)) return s;
     if (const auto* hd = g_gsHeads.load(std::memory_order_acquire)) {
         if (const auto it = hd->find(label); it != hd->end()) {
             if (g_gsMine.exchange(it->second != 0) != (it->second != 0)) {
@@ -178,6 +182,14 @@ static CatNode* FindByHash(CatNode* n, std::uint32_t h, int depth) {
     return nullptr;
 }
 
+#include "trainer_wardsearch.inc"
+#include "trainer_wardall.inc"
+static TextEntry* SearchText(std::uint32_t label) {
+    if (!g_seOn.load(std::memory_order_acquire) || label - kSeTop > kSeRows) return nullptr;
+    if (label != kSeTop) g_seTitleAsked.fetch_add(1, std::memory_order_relaxed);
+    return &g_seText[label - kSeTop];
+}
+
 #include "trainer_catalogue.inc"
 static void FillCatalogue(std::uint32_t catHash, unsigned long long root) {
     if (!root || !Readable(reinterpret_cast<void*>(root), 0x18)) return;
@@ -217,22 +229,23 @@ static void FillCatalogue(std::uint32_t catHash, unsigned long long root) {
         if (it != at.end()) { ++byType[g.type][it->second], ++byModel[g.type + "#" + std::to_string(g.model)][it->second]; if (int f = FamilyOf(g.type); f >= 0) ++byFam[f][it->second]; }
         else missing.push_back(&g);
     }
-    std::unordered_set<const CatNode*> fresh;
-    for (const std::uint32_t h : {0xF6A54D13u, 0x8A820AB2u, 0x227742D8u, 0x038C65EFu, 0x909A015Bu}) {
+    std::unordered_set<const CatNode*> fresh, freshNpc;
+    for (const std::uint32_t h : {0xFA38C07Au, 0x9B070C11u, 0xB8B0F1BCu, 0xF6A54D13u, 0x8A820AB2u, 0x227742D8u, 0x038C65EFu, 0x909A015Bu}) {
         CatNode* top = nullptr;
         for (int i = 0; i < rn && !top; ++i) top = FindByHash(rk[i], h, 0);
         std::vector<CatNode*> in;
         if (top) Leaves(top, 0, in);
-        fresh.insert(in.begin(), in.end());
+        (h == 0x9B070C11u || h == 0xB8B0F1BCu ? freshNpc : fresh).insert(in.begin(), in.end());
     }
-    auto best = [&fresh](const std::unordered_map<CatNode*, int>& m) {
-        CatNode *b = nullptr, *f = nullptr;
-        int n = 0, k = 0;
+    auto best = [&fresh, &freshNpc](const std::unordered_map<CatNode*, int>& m) {
+        CatNode *b = nullptr, *f = nullptr, *p = nullptr;
+        int n = 0, k = 0, q = 0;
         for (auto& kv : m) {
             if (kv.second > n) b = kv.first, n = kv.second;
             if (kv.second > k && fresh.count(kv.first)) f = kv.first, k = kv.second;
+            if (kv.second > q && freshNpc.count(kv.first)) p = kv.first, q = kv.second;
         }
-        return f ? f : b;
+        return f ? f : p ? p : b;
     };
     std::unordered_map<CatNode*, std::vector<std::uint32_t>> add;
     std::vector<std::pair<unsigned, std::string>> synth;
@@ -316,7 +329,7 @@ static void FillCatalogue(std::uint32_t catHash, unsigned long long root) {
         CatNode *model = nullptr, *parent = nullptr;
         if (auto w = byFam.find(FamilyOf("watch")); w != byFam.end()) {
             int n = 0;
-            for (auto& kv : w->second) if (kv.second > n && !fresh.count(kv.first)) model = kv.first, n = kv.second;
+            for (auto& kv : w->second) if (kv.second > n && !fresh.count(kv.first) && !freshNpc.count(kv.first)) model = kv.first, n = kv.second;
         }
         for (int i = 0; model && !parent && i < rn; ++i) parent = ParentOf(rk[i], model, 0);
         if (parent && model && Readable(parent, sizeof(CatNode)) && parent->nk < 500 && TextHook()) {
@@ -340,11 +353,13 @@ static void FillCatalogue(std::uint32_t catHash, unsigned long long root) {
             }
         } else for (auto& e : extra) noPlace += static_cast<int>(e.size());
     }
+    AllAttach(catHash, rk, rn);
+    SeAttach(catHash, rk, rn, leaves);
     int copies = 0;
     if (!synth.empty() && g_synthDone[rig] < 4) ++g_synthDone[rig], copies = ItemSynthBuild(synth, like);
     char b[340];
     std::snprintf(b, sizeof(b), "trainer: wardrobe fill (%s, catalogue %08X): %d hidden garments added into %zu categories (%zu lists in the new tabs), %d more in %d extra tabs, %d catalogue clothing added, %d with no matching category, %d already listed, %d item copies",
-                  rig ? "Lucia" : "Jason", catHash, added, add.size(), fresh.size(), inTabs, tabs, catAdded, noPlace, rigN[rig], copies);
+                  rig ? "Lucia" : "Jason", catHash, added, add.size(), fresh.size() + freshNpc.size(), inTabs, tabs, catAdded, noPlace, rigN[rig], copies);
     LogLine(b);
 }
 
@@ -405,6 +420,7 @@ static void Install(unsigned char* base) {
     MH_Initialize();
     const bool s = std::memcmp(base + 0x03E9B500u, kSub, sizeof(kSub)) == 0 &&
                    MH_CreateHook(base + 0x03E9B500u, reinterpret_cast<void*>(&D_subcats), reinterpret_cast<void**>(&o_subcats)) == MH_OK && vyhook::On(base + 0x03E9B500u) == MH_OK;
+    TileFix();
     LogLine(s ? "trainer: wardrobe fill: on (hidden garments go into the game's own categories when a wardrobe opens)" : "trainer: wardrobe fill: OFF (hook could not be placed)");
 }
 

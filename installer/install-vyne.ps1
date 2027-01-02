@@ -87,6 +87,90 @@ function Invoke-Vise([string]$what, [string]$dir) {
     $p.ExitCode
 }
 
+# The NPC clothes, hair and tattoos: made here from the player's own game, nothing is downloaded (cnf)
+function Get-CnfGame {
+    $t = Join-Path $env:LOCALAPPDATA 'cnf\game.txt'
+    if ([IO.File]::Exists($t)) {
+        $exe = "$(Get-Content -LiteralPath $t -TotalCount 1 -Encoding UTF8)".Trim().Trim('"')
+        if ($exe -and [IO.File]::Exists($exe)) { return (Split-Path $exe) }
+    }
+    if ($ask) {
+        $d = "$(Read-Host 'Paste your GTA 6 folder (the one with game_scarlett_master.exe) for the NPC clothes, or press Enter to skip them')".Trim().Trim('"')
+        if ($d -and [IO.File]::Exists((Join-Path $d 'game_scarlett_master.exe'))) { return $d }
+    }
+}
+function Remove-Clothes([string]$own) {
+    $rec = Join-Path $own 'clothes\made.json'
+    if (-not [IO.File]::Exists($rec)) { return }
+    $m = Get-Content -LiteralPath $rec -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($x in @($m.files)) { if ((Get-Hash $x.file) -eq $x.sha256) { Remove-Item -LiteralPath $x.file -Force } }
+    Remove-Item -LiteralPath $rec -Force
+    foreach ($top in (Join-Path $m.game 'pack\wardrobe000'), (Join-Path $own 'clothes')) {
+        if (-not [IO.Directory]::Exists($top)) { continue }
+        foreach ($d in @(Get-ChildItem -LiteralPath $top -Recurse -Directory | Sort-Object { $_.FullName.Length } -Descending | ForEach-Object FullName) + $top) {
+            if (-not @(Get-ChildItem -LiteralPath $d -Force).Count) { Remove-Item -LiteralPath $d }
+        }
+    }
+    Write-Host 'The NPC clothes are removed.'
+}
+function Add-Clothes([string]$own) {
+    $src = Join-Path $here 'clothes'
+    $py = Join-Path $src 'setup\python\python.exe'
+    if (-not [IO.File]::Exists($py)) { return }
+    $game = Get-CnfGame
+    if (-not $game) { Write-Host 'The GTA 6 folder was not found, so the NPC clothes were left out. Everything else is installed.' -ForegroundColor Yellow; return }
+    $pack = Join-Path $game 'pack\wardrobe000'
+    $mark = Join-Path $game 'pack\wardrobe000.vyne.txt'   # says that the pack is VYNE's: a new cnf build in a new folder may replace it
+    $rec = Join-Path $own 'clothes\made.json'
+    $ver = Get-Hash (Join-Path $src 'version.txt')
+    if ([IO.File]::Exists($rec)) {
+        $m = Get-Content -LiteralPath $rec -Raw -Encoding UTF8 | ConvertFrom-Json
+        $bad = @(@($m.files) | Where-Object { -not [IO.File]::Exists($_.file) })
+        if ($m.version -eq $ver -and $m.game -eq $game -and -not $bad.Count) { Write-Host 'The NPC clothes are up to date.'; return }
+    }
+    elseif ([IO.Directory]::Exists($pack) -and -not [IO.File]::Exists($mark)) { Write-Host "Another clothes mod is already in $pack, so it was left alone and VYNE's NPC clothes were left out." -ForegroundColor Yellow; return }
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('vyne-clothes-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+    $free = (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($tmp))).AvailableFreeSpace
+    if ($free -lt 3GB) { Write-Host 'The NPC clothes need 3 GB of free space while they are being made, so they were left out.' -ForegroundColor Yellow; return }
+    Write-Host ''
+    Write-Host 'Finding the NPC clothes, hair and tattoos in your game. This takes a few minutes...'
+    [void](New-Item -ItemType Directory $tmp)
+    $log = Join-Path $own 'clothes-setup.log'
+    $begun = $false
+    try {
+        $a = @('-I', '-B', "`"$(Join-Path $src 'setup\setup.py')`"", 'build', '--game', "`"$game`"", '--out', "`"$tmp\out`"", '--work', "`"$tmp\work`"", '--yes', '--pause-rows', ',', '--layer-row', 'off')
+        $p = Start-Process -FilePath $py -ArgumentList $a -NoNewWindow -Wait -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+        if ($p.ExitCode -or -not (Select-String -LiteralPath $log -Pattern 'BUILD DONE' -Quiet)) { throw "the setup stopped (code $($p.ExitCode)). Its log: $log" }
+        $begun = $true
+        Remove-Clothes $own
+        $to = Join-Path $own 'clothes'
+        $list = @(Get-ChildItem -LiteralPath "$tmp\out\pack\wardrobe000" -Recurse -File | ForEach-Object { , @($_.FullName, (Join-Path $pack $_.FullName.Substring("$tmp\out\pack\wardrobe000\".Length))) })
+        $list += @(Get-ChildItem -LiteralPath "$tmp\out\mods\rpf" -Recurse -File | ForEach-Object { , @($_.FullName, (Join-Path "$to\rpf" $_.Name)) })
+        $list += , @("$tmp\out\mods\WardrobeStudio_added.txt", "$to\WardrobeStudio_added.txt")
+        foreach ($n in 'WardrobeStudio_outfits.txt', 'WardrobeStudio_search.txt', 'WardrobeStudioArchives.dll') { $list += , @((Join-Path $src $n), (Join-Path $to $n)) }
+        $list += , @((Join-Path $src 'version.txt'), $mark)
+        $files = New-Object Collections.Generic.List[object]
+        foreach ($x in $list) { $files.Add([ordered]@{ file = $x[1]; sha256 = (Get-Hash $x[0]) }) }
+        [void](New-Item -ItemType Directory -Force $to)
+        # written first, so a copy that stops halfway can be taken out again
+        [IO.File]::WriteAllText($rec, ([ordered]@{ version = $ver; game = $game; files = $files.ToArray() } | ConvertTo-Json -Depth 4))
+        for ($i = 0; $i -lt $list.Count; $i++) {
+            [void](New-Item -ItemType Directory -Force (Split-Path $list[$i][1]))
+            Copy-Item -LiteralPath $list[$i][0] -Destination $list[$i][1] -Force
+            if ((Get-Hash $list[$i][1]) -ne $files[$i].sha256) { throw "$($list[$i][1]) was not copied correctly" }
+        }
+        Write-Host 'The NPC clothes, hair and tattoos are in.' -ForegroundColor Green
+    }
+    catch {
+        $why = $_.Exception.Message
+        if ($begun) { try { Remove-Clothes $own } catch { } }
+        $kept = [IO.File]::Exists($rec)
+        Write-Host "$(if ($kept) { 'The NPC clothes were not updated, the ones you had still work' } else { 'The NPC clothes were left out' }): $why" -ForegroundColor Yellow
+        Write-Host 'They need the unchanged game files of build 1.0.2.1. The rest of VYNE is installed.' -ForegroundColor Yellow
+    }
+    finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
 if (-not [IO.File]::Exists((Join-Path $vise 'Install-VISE.cmd'))) { Stop-Install 'The vise folder is missing. Unzip the whole download, then run this again.' }
 if (-not $Folder -and $NoPrompt) { Stop-Install 'The folder of your emulator is needed: -Folder "<folder>"' }
 if (-not $Folder -and $ask) { $Folder = Select-Cnf }
@@ -129,6 +213,7 @@ if ($Uninstall) {
         if ((Get-Hash $p) -eq $x.sha256) { Remove-Item -LiteralPath $p -Force; Write-Host "Removed $p" }
         elseif ([IO.File]::Exists($p)) { Write-Host "Kept, it was changed: $p" }
     }
+    if ($cnf) { Remove-Clothes (Join-Path $at 'vyne\VYNE'); foreach ($n in 'clothes-setup.log', 'clothes-setup.log.err') { Remove-Item -LiteralPath (Join-Path $at "vyne\VYNE\$n") -Force -ErrorAction SilentlyContinue } }
     Remove-Item -LiteralPath $record -Force
     if ($cnf) { Remove-Item -LiteralPath (Join-Path $at 'vyne\vyne-loader.log') -Force -ErrorAction SilentlyContinue }
     $own = Join-Path $at "$sub\VYNE"
@@ -203,6 +288,7 @@ try {
     }
     [IO.File]::WriteAllText($record, ([ordered]@{ vise = [bool]$added; files = $done.ToArray() } | ConvertTo-Json -Depth 4))
 } catch { Stop-Install "VYNE was not fully installed: $($_.Exception.Message)`nClose the game and run this again." }
+if ($cnf) { Add-Clothes (Join-Path $at 'vyne\VYNE') }
 if ([IO.File]::Exists((Join-Path $at "$sub\Kerosene.asi"))) { Write-Host 'Kerosene is there too, and it also opens with F4.' -ForegroundColor Yellow }
 $hooks = @('mods\ViceHook.dll', 'bin\ViceHook.dll' | ForEach-Object { Join-Path $at $_ } | Where-Object { [IO.File]::Exists($_) })
 if ($hooks -and -not $lmb) { Write-Host "Another ViceHook is in $($hooks -join ', '). Move it out if the game crashes: VISE has its own." -ForegroundColor Yellow }

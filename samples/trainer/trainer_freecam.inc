@@ -5,46 +5,93 @@ std::uint64_t fcFreeEnd_ = 0;
 inline static std::atomic<long> fcMx_{0}, fcMy_{0}, fcWheel_{0};
 inline static std::atomic<bool> fcListen_{false}, fcHeard_{false};
 #ifdef _MSC_VER
+inline static std::atomic<int> fcSinceRaw_{1000};
+inline static std::atomic<std::uint64_t> fcMovedAt_{0};
+static void FcCount(long x, long y) { if (!x && !y) return; fcMx_.fetch_add(x), fcMy_.fetch_add(y); if (std::labs(x) + std::labs(y) > 1) fcMovedAt_ = GetTickCount64(); }
+static void FcRaw(LPARAM l) {
+    alignas(8) unsigned char b[128]; UINT n = sizeof(b);
+    const UINT got = GetRawInputData(reinterpret_cast<HRAWINPUT>(l), RID_INPUT, b, &n, sizeof(RAWINPUTHEADER));
+    const RAWINPUT* r = reinterpret_cast<const RAWINPUT*>(b);
+    if (got == UINT(-1) || got < sizeof(RAWINPUTHEADER) + sizeof(RAWMOUSE) || r->header.dwType != RIM_TYPEMOUSE || (r->data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) return;
+    if (!r->data.mouse.lLastX && !r->data.mouse.lLastY) return;
+    fcSinceRaw_ = 0, FcCount(r->data.mouse.lLastX, r->data.mouse.lLastY);
+}
+static LRESULT CALLBACK FcMsgProc(int code, WPARAM w, LPARAM l) {
+    if (code == HC_ACTION && w == PM_REMOVE && l && reinterpret_cast<const MSG*>(l)->message == WM_INPUT && fcListen_.load()) FcRaw(reinterpret_cast<const MSG*>(l)->lParam);
+    return CallNextHookEx(nullptr, code, w, l);
+}
 static LRESULT CALLBACK FcMouseProc(int code, WPARAM w, LPARAM l) {
     if (code == HC_ACTION && w == WM_MOUSEWHEEL && l) fcWheel_.fetch_add(static_cast<short>(HIWORD(reinterpret_cast<const MSLLHOOKSTRUCT*>(l)->mouseData)));
     if (code == HC_ACTION && w == WM_MOUSEMOVE) {
         const MSLLHOOKSTRUCT* m = reinterpret_cast<const MSLLHOOKSTRUCT*>(l);
         POINT at{};
         if (m && !(m->flags & LLMHF_INJECTED) && GetPhysicalCursorPos(&at)) {
-            static long bx = 0, by = 0, lx = 0, ly = 0;
-            static int same = 0;
-            const long x = m->pt.x - at.x - bx, y = m->pt.y - at.y - by;
-            const bool far = std::labs(x) + std::labs(y) > 90;
-            same = far && std::labs(x - lx) < 7 && std::labs(y - ly) < 7 ? same + 1 : 0;
-            lx = x, ly = y;
-            if (same >= 6) bx += x, by += y, same = 0;
-            else if (same < 2 && std::labs(x) < 300 && std::labs(y) < 300) fcMx_.fetch_add(x), fcMy_.fetch_add(y);
+            static POINT was{}, said{}; static long b[2] = {}, e[2] = {}; static int n[2] = {};
+            const long cur[2] = {at.x, at.y}, old[2] = {was.x, was.y}, told[2] = {said.x, said.y}, to[2] = {m->pt.x, m->pt.y};
+            long d[2];
+            for (int i = 0; i < 2; ++i) {
+                if (cur[i] != old[i]) { const long off = told[i] - cur[i]; n[i] = std::labs(off - e[i]) < 2 ? n[i] + 1 : 0, e[i] = off; if (n[i] >= 4) b[i] = off; }
+                d[i] = to[i] - cur[i] - b[i];
+            }
+            was = at, said = m->pt;
+            static long lx = 0, ly = 0; static int same = 0;
+            const bool far = std::labs(d[0]) + std::labs(d[1]) > 90;
+            same = far && std::labs(d[0] - lx) < 7 && std::labs(d[1] - ly) < 7 ? same + 1 : 0;
+            lx = d[0], ly = d[1];
+            if (fcSinceRaw_.fetch_add(1) < 40) {}
+            else if (same >= 6) b[0] += d[0], b[1] += d[1], same = 0;
+            else if (same < 2 && std::labs(d[0]) < 300 && std::labs(d[1]) < 300) FcCount(d[0], d[1]);
         }
     }
     return CallNextHookEx(nullptr, code, w, l);
+}
+static HWND FcRawOwner(bool* any) {
+    RAWINPUTDEVICE d[32]; UINT n = 32;
+    const UINT got = GetRegisteredRawInputDevices(d, &n, sizeof(d[0]));
+    *any = false;
+    if (got == UINT(-1)) { *any = true; return nullptr; }
+    for (UINT i = 0; i < got; ++i) if (d[i].usUsagePage == 1 && d[i].usUsage == 2) { *any = true; return d[i].hwndTarget; }
+    return nullptr;
 }
 static void FcListen(bool on) {
     static std::atomic<int> gen{0};
     if (fcListen_.exchange(on) == on) return;
     const int mine = ++gen;
     if (!on) return;
-    fcMx_ = fcMy_ = 0;
+    fcMx_ = fcMy_ = 0, fcSinceRaw_ = 1000;
     std::thread([mine] {
         using Aware = void*(WINAPI*)(void*);
         if (const auto aware = reinterpret_cast<Aware>(GetProcAddress(GetModuleHandleA("user32.dll"), "SetThreadDpiAwarenessContext"))) aware(reinterpret_cast<void*>(-4));
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
         const HHOOK h = SetWindowsHookExW(WH_MOUSE_LL, &FcMouseProc, GetModuleHandleW(nullptr), 0);
+        HWND own = CreateWindowExW(0, L"STATIC", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, GetModuleHandleW(nullptr), nullptr);
+        HHOOK beside = nullptr; DWORD thread = 0; std::uint64_t look = 0; int told = 0;
         fcHeard_ = h != nullptr;
         while (h && fcListen_.load() && gen.load() == mine) {
+            if (GetTickCount64() >= look) {
+                look = GetTickCount64() + 250;
+                bool any = false; HWND who = FcRawOwner(&any);
+                DWORD want = 0;
+                if (!any && own) { const RAWINPUTDEVICE d{1, 2, RIDEV_INPUTSINK, own}; RegisterRawInputDevices(&d, 1, sizeof(d)); }
+                else if (any && who != own) { DWORD pid = 0; if (!who) who = GetForegroundWindow(); want = who ? GetWindowThreadProcessId(who, &pid) : 0; if (pid != GetCurrentProcessId() || want == GetCurrentThreadId()) want = 0; }
+                if (want != thread) { if (beside) UnhookWindowsHookEx(beside); beside = want ? SetWindowsHookExW(WH_GETMESSAGE, &FcMsgProc, nullptr, want) : nullptr, thread = want; }
+                if (!told && fcSinceRaw_.load() < 40) told = 1, Log(std::string("trainer: free camera: the mouse's own counts are heard, ") + (beside ? "beside the engine" : "read here"));
+            }
             MsgWaitForMultipleObjects(0, nullptr, FALSE, 200, QS_ALLINPUT);
             MSG m;
-            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
+            while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) { if (m.message == WM_INPUT) FcRaw(m.lParam); DispatchMessageW(&m); }
         }
+        if (beside) UnhookWindowsHookEx(beside);
+        bool any = false;
+        if (own && FcRawOwner(&any) == own && any) { const RAWINPUTDEVICE d{1, 2, RIDEV_REMOVE, nullptr}; RegisterRawInputDevices(&d, 1, sizeof(d)); }
+        if (own) DestroyWindow(own);
         if (h) UnhookWindowsHookEx(h);
     }).detach();
 }
+static bool FcMouseMoved(unsigned ms) { return GetTickCount64() < fcMovedAt_.load() + ms; }
 #else
 static void FcListen(bool on) { fcListen_ = on; }
+static bool FcMouseMoved(unsigned) { return false; }
 #endif
 public:
 static void StudioMouse() {
@@ -66,6 +113,15 @@ static void FcGuard() {
         }
         up = false;
     }).detach();
+}
+float fcLieX_ = 0.0f, fcLieY_ = 0.0f;
+void FcStickRest() { const float x = flypad::rx.load(), y = flypad::ry.load(); fcLieX_ = std::fabs(x) < 0.5f ? x : 0.0f, fcLieY_ = std::fabs(y) < 0.5f ? y : 0.0f; }
+void FcStick(float* x, float* y) {
+    const float a = flypad::rx.load(), b = flypad::ry.load();
+    if (a == 0.0f) fcLieX_ = 0.0f;
+    if (b == 0.0f) fcLieY_ = 0.0f;
+    const bool mouse = FcMouseMoved(350);
+    *x = mouse ? 0.0f : std::clamp(a - fcLieX_, -1.0f, 1.0f), *y = mouse ? 0.0f : std::clamp(b - fcLieY_, -1.0f, 1.0f);
 }
 std::uint64_t fcPadAt_ = 0, fcWheelAt_ = 0;
 int fcPadWas_ = 0;
@@ -218,7 +274,7 @@ void FcTick(Ctx& c, Feature& f) {
         fc_.on = true, fc_.held = c.Target();
         fc_.who = c.ped, fc_.from = fc_.pos, fcFreeEnd_ = 0;
         FrzSet(fc_.held, true);
-        FcStand(c, now), FcListen(true), fcWheel_ = 0, fcPadWas_ = 0, fcBtn_ = 0xFFFFu, fcOut_ = false;
+        FcStand(c, now), FcStickRest(), FcListen(true), fcWheel_ = 0, fcPadWas_ = 0, fcBtn_ = 0xFFFFu, fcOut_ = false;
         char b[90]; std::snprintf(b, sizeof(b), "trainer: free camera: on, handle %d, after %llu ms", leoCam_, static_cast<unsigned long long>(now - fc_.asked)); Log(b);
         fc_.asked = now;
         return;
@@ -264,7 +320,7 @@ void FcTick(Ctx& c, Feature& f) {
     if (pad.leave) { f.on = false, FcEnd(); return; }
     float turnZ = 0.0f, turnX = 0.0f;
     {
-        const float sx = flypad::rx.load(), sy = flypad::ry.load();
+        float sx = 0.0f, sy = 0.0f; FcStick(&sx, &sy);
         turnZ = -sx * std::fabs(sx) * 2.6f * near, turnX = sy * std::fabs(sy) * 1.9f * near;
         if (!live) dz += turnZ * dt, dx += turnX * dt;
     }

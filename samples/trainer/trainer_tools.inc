@@ -48,6 +48,7 @@ static_assert(std::size(kToolLong) == std::size(kWorkTools));
 struct ToolNow {
     int stage = 0, at = -1, fx = 0, tries = 0, picked = 0, backs = 0; bool on = false, anim = false;
     int pose = 0; std::uint64_t poseAt = 0, dropAt = 0, t = 0, from = 0, act = 0, ask = 0, till = 0, list = 0, animAt = 0, carAt = 0; Ref car{};
+    std::uint64_t wind = 0, windAt = 0; float windWas = 0, windTop = 0, windV = 0; bool windPlays = false;
 } tool_;
 std::vector<Ref> toolThings_;
 bool toolDown_ = true;
@@ -344,7 +345,7 @@ std::vector<ToolFly> toolFly_;
 std::vector<Ref> toolLeft_;
 std::uint64_t toolFlyAt_ = 0;
 bool ToolHeavy() const { const char* m = TkRow(tool_.at).model; for (const char* w : {"_tank", "_tyre", "_rim", "oven", "_tv_", "box", "crate", "case", "_pack_", "paint", "stereo", "dumbbell"}) if (std::strstr(m, w)) return true; return false; }
-void ToolThrow(std::uint64_t now, const Vec3& f) {
+void ToolLetFly(std::uint64_t now, const Vec3& f) {
     const Ref r = heldMine_;
     Vec3 d = f;
     if (exists_("GET_FINAL_RENDERED_CAM_ROT")) {
@@ -365,6 +366,27 @@ void ToolThrow(std::uint64_t now, const Vec3& f) {
     }
     ToolLog("thrown");
     ToolEnd();
+}
+unsigned ToolSwing() const { return ToolHeavy() ? vicat::Joaat("gameplay@combat@generic@normal@stand@thrown_projectile@aim@lf_rh_throw@item_small_1h@underhand") : vicat::Joaat("gameplay@combat@generic@normal@stand@thrown_projectile@aim@lf_rh_throw@item_small_1h@overhand"); }
+void ToolThrow(std::uint64_t now, const Vec3&) { if (!tool_.wind) ToolRest(), tool_.wind = tool_.windAt = now; }
+void ToolWind(std::uint64_t now) {
+    const Vec3 f = W8Norm(V(A::GET_ENTITY_FORWARD_VECTOR(ctx_.ped).x, A::GET_ENTITY_FORWARD_VECTOR(ctx_.ped).y, 0), V(0, 1, 0));
+    if (!tool_.windPlays) {
+        const unsigned dict = ToolSwing();
+        if (mny::ClipDictReady(dict) && mny::PlayAnim(mny::Ptr(ctx_.ped), dict, vicat::Joaat("aim_0"), false, true, false, 0.0f, 1.35f, 12.0f)) tool_.windPlays = true, tool_.wind = tool_.windAt = now, tool_.windWas = 0, tool_.windTop = tool_.windV = 0;
+        else if (now > tool_.wind + 700) ToolLog("its throwing movement is not there"), ToolLetFly(now, f);
+        return;
+    }
+    if (now < tool_.windAt + 12) return;
+    const float ahead = W8Dot(W8Sub(A::GET_ENTITY_COORDS(heldMine_, false), A::GET_ENTITY_COORDS(ctx_.ped, true)), f), dt = static_cast<float>(now - tool_.windAt) / 1000.0f;
+    if (tool_.windWas != 0) tool_.windV += ((ahead - tool_.windWas) / dt - tool_.windV) * 0.6f;
+    tool_.windWas = ahead, tool_.windAt = now;
+    if (now < tool_.wind + 200) return;
+    tool_.windTop = std::max(tool_.windTop, tool_.windV);
+    if ((tool_.windTop > 2.5f && tool_.windV < tool_.windTop * 0.8f) || now > tool_.wind + 1300) {
+        char b[96]; std::snprintf(b, sizeof(b), "let go after %llu ms, the hand was %.1f m/s fast", static_cast<unsigned long long>(now - tool_.wind), tool_.windTop);
+        ToolLog(b), ToolLetFly(now, f);
+    }
 }
 void ToolFlyTick(std::uint64_t now) {
     if (toolFly_.empty() || now < toolFlyAt_ || !Valid(ctx_.ped)) return;
@@ -474,6 +496,8 @@ void ToolTick(std::uint64_t now) {
         if (toolSaid_ < 4) ++toolSaid_, WswSay(TkClick(k.kind) ? "CLICK OR R2: USE IT.  HOLD F: PUT IT DOWN" : "HOLD CLICK OR R2: USE IT.  HOLD F: PUT IT DOWN", 3500);
         return;
     }
+    if (tool_.wind) { if (ToolHas()) ToolWind(now); else ToolLog("fell before the throw"), ToolEnd(); return; }
+    if (k.kind == Tk::Toss || k.kind == Tk::Drink || tool_.at >= static_cast<int>(std::size(kWorkTools))) mny::ClipDictReady(ToolSwing());
     if (k.dict) mny::ClipDictReady(vicat::Joaat(k.dict));
     if (ToolHas()) tool_.t = now;
     else if (now > tool_.t + 500) {

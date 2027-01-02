@@ -720,8 +720,7 @@ void DrawFrame(void* p) {
         ReleaseBuffers(c);
         return;
     }
-
-    if (c.built && G->callbacks.empty() && !G->testPattern && !G->faultNextFrame && !worldfx::Wants() && NothingToShow(c)) return;
+    if (c.built && G->callbacks.empty() && !G->testPattern && !G->faultNextFrame && !worldfx::Wants() && !worldfx::WantsFigure() && NothingToShow(c)) return;
     UINT i = sc3->GetCurrentBackBufferIndex();
     if (i >= c.buffers.size()) {
         return;
@@ -757,6 +756,16 @@ void DrawFrame(void* p) {
             worldfx::Off(why);
         }
     }
+    if (worldfx::WantsFigure()) {
+        worldfx::Target target{c.device, c.list, bb, rtv.ptr, d.Width, d.Height, static_cast<std::uint32_t>(d.Format), i, static_cast<std::uint32_t>(c.buffers.size()), composite, kScRgbWhite};
+        DWORD code = 0;
+        void* addr = nullptr;
+        if (!SehRun([](void* q) { worldfx::DrawFigure(*static_cast<worldfx::Target*>(q)); }, &target, &code, &addr)) {
+            char why[96];
+            std::snprintf(why, sizeof(why), "fault 0x%08lX at %s", static_cast<unsigned long>(code), ModuleRva(addr).c_str());
+            worldfx::FigureOff(why);
+        }
+    }
     D3D12_CPU_DESCRIPTOR_HANDLE imguiRtv = rtv;
     if (composite) {
         imguiRtv = c.offscreenRtvHeap->GetCPUDescriptorHandleForHeapStart();
@@ -787,6 +796,19 @@ void DrawFrame(void* p) {
         G->generationSeenAt = now;
     }
     const bool stale = now - G->generationSeenAt > kStaleFrameMs;
+    if (worldfx::Wants() && !stale) {
+        static_assert(sizeof(worldfx::WireCorner) == sizeof(MeshCorner) && sizeof(worldfx::WireLine) == sizeof(MeshLine));
+        static std::vector<worldfx::WireCorner> tri; static std::vector<worldfx::WireLine> line;
+        worldfx::Wires(tri, line);
+        if (!tri.empty() || !line.empty()) {
+            auto m = std::make_shared<MeshItem>();
+            for (const auto& q : tri) m->tri.push_back({q.x, q.y, q.rgba});
+            for (const auto& q : line) m->line.push_back({q.x0, q.y0, q.x1, q.y1, q.rgba, q.thick});
+            Frame wires(1);
+            wires[0].kind = DrawItem::Kind::Mesh, wires[0].mesh = std::move(m);
+            DrawItems(c, dl, wires, float(d.Width), float(d.Height));
+        }
+    }
     if (frame && !stale) DrawItems(c, dl, *frame, float(d.Width), float(d.Height));
     if (G->testPattern) dl->AddRectFilled(ImVec2(8, 8), ImVec2(72, 40), IM_COL32(255, 0, 255, 255));
     ImGui::Render();

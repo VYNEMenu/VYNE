@@ -43,6 +43,8 @@ std::deque<std::shared_ptr<Entry>> g_entries;
 std::deque<Camera> g_cams;
 std::vector<std::shared_ptr<Entry>> g_spare;
 std::atomic<bool> g_any{false}, g_off{false};
+struct WireEntry { double t; std::vector<Piece> all; };
+std::deque<std::shared_ptr<const WireEntry>> g_wires;
 
 struct Portal4 { float at[3], on, n[3], wide, r[3], high, u[3], age, colour[3], seen, eye[3], far_, cam[3][4], ground, see, unused[2]; };
 struct Consts {
@@ -318,14 +320,20 @@ void Copy(ID3D12GraphicsCommandList* l, ID3D12Resource* picture, Tex& other, boo
     if (to_picture) l->CopyResource(picture, other.r); else l->CopyResource(other.r, picture);
     Turn(l, picture, to_picture ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET), Turn(l, other, kRead);
 }
+#include "worldfx_figure.inl"
 }
+std::uint32_t SubmitFigure(const Body* b) { return figure::Take(b); }
+std::uint32_t FigurePage(const std::uint32_t* x, std::uint32_t w, std::uint32_t h) { return figure::TakePage(x, w, h); }
+void FigureOff(const char* why) { figure::Stop(why); }
+void DrawFigure(const Target& t) { figure::Draw(t); }
+bool WantsFigure() { return figure::Want(); }
 
 void Off(const char* why) { if (!g_off.exchange(true)) SHVI_LOG("world effects: off for this session: %s", why); }
 bool Wants() { return g_any.load(std::memory_order_relaxed) && !g_off.load(std::memory_order_relaxed); }
 
 std::uint32_t Submit(const Look* look) {
     if (g_off) return 0;
-    if (!look) { std::lock_guard<std::mutex> l(g_mu); g_entries.clear(), g_cams.clear(), g_any = false; return 1; }
+    if (!look) { std::lock_guard<std::mutex> l(g_mu); g_entries.clear(), g_cams.clear(), g_wires.clear(), g_any = false; return 1; }
     if (look->size != sizeof(Look) || !(look->scale[0] > 0.05f) || !(look->scale[1] > 0.05f)) return 0;
     for (const float v : {look->words.camera[0], look->words.camera[1], look->words.camera[2], look->right[0], look->up[0], look->ahead[0], look->scale[0], look->scale[1]}) if (!std::isfinite(v)) return 0;
     std::shared_ptr<Entry> e;
@@ -343,6 +351,40 @@ std::uint32_t Submit(const Look* look) {
     while (g_cams.size() > 200 || (g_cams.size() > 2 && c.t - g_cams.front().t > 600.0)) g_cams.pop_front();
     g_any = true;
     return 1;
+}
+std::uint32_t SubmitWires(const Piece* pieces, std::uint32_t many) {
+    if (g_off || !g_any) return 0;
+    auto e = std::make_shared<WireEntry>();
+    e->t = NowMs();
+    if (pieces && many) e->all.assign(pieces, pieces + std::min(many, 60000u));
+    std::lock_guard<std::mutex> l(g_mu);
+    g_wires.push_back(std::move(e));
+    while (g_wires.size() > 32 || (g_wires.size() > 2 && g_wires.back()->t - g_wires.front()->t > 250.0)) g_wires.pop_front();
+    return 1;
+}
+void Wires(std::vector<WireCorner>& tri, std::vector<WireLine>& line) {
+    tri.clear(), line.clear();
+    std::shared_ptr<const WireEntry> e; Camera cam;
+    {
+        std::lock_guard<std::mutex> l(g_mu);
+        const double now = NowMs(), t = now - g_delay.now;
+        if (g_wires.empty() || g_cams.empty() || now - g_wires.back()->t > kStale) { g_wires.clear(); return; }
+        e = g_wires.front();
+        for (const auto& w : g_wires) if (std::fabs(w->t - t) < std::fabs(e->t - t)) e = w;
+        if (!Delay::At(g_cams, t, cam)) cam = g_cams.front();
+    }
+    const auto spot = [&](const float* p, float& x, float& y) {
+        const float d[3] = {p[0] - cam.at[0], p[1] - cam.at[1], p[2] - cam.at[2]}, w = Dot(d, cam.ahead);
+        if (!(w > 0.03f)) return false;
+        x = (Dot(d, cam.right) * cam.scale[0] / w + 1) * 0.5f, y = (1 - Dot(d, cam.up) * cam.scale[1] / w) * 0.5f;
+        return std::fabs(x) < 20.0f && std::fabs(y) < 20.0f;
+    };
+    for (const Piece& p : e->all) {
+        float x[3], y[3];
+        if (!spot(p.a, x[0], y[0]) || !spot(p.b, x[1], y[1])) continue;
+        if (p.thick > 0) line.push_back({x[0], y[0], x[1], y[1], p.colour, p.thick});
+        else if (spot(p.c, x[2], y[2])) for (int i = 0; i < 3; ++i) tri.push_back({x[i], y[i], p.colour});
+    }
 }
 
 void Draw(const Target& t) {
@@ -461,7 +503,7 @@ void Draw(const Target& t) {
         step(kBlur, s.quarter[1], rQuarter1, qw, qh, 0, &s.half[0]), step(kBlur, s.quarter[0], rQuarter0, qw, qh, 1, &s.quarter[1]);
     }
     if (w.storm_on > 0 && Picture(t.device, s.stormy, hw, hh, light, true)) Turn(l, s.stormy, D3D12_RESOURCE_STATE_RENDER_TARGET), pass.Whole(kStorm, rtv(rStormy, s.stormy, light), hw, hh, 7), Turn(l, s.stormy, kRead);
-    if (ok) pass.Whole(kMain, D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(t.rtv)}, s.w, s.h, 7);
+    if (ok && (things || !e->all.empty() || keep)) pass.Whole(kMain, D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(t.rtv)}, s.w, s.h, 7);
     {
         Turn(l, s.profile, D3D12_RESOURCE_STATE_RENDER_TARGET), pass.Whole(kProfile, rtv(rProfile, s.profile, DXGI_FORMAT_R32_FLOAT), kStrips, 1), Turn(l, s.profile, D3D12_RESOURCE_STATE_COPY_SOURCE);
         D3D12_TEXTURE_COPY_LOCATION a{slot.back, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT}, b{s.profile.r, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
@@ -473,6 +515,7 @@ void Draw(const Target& t) {
 }
 
 void ReleaseSized() {
+    figure::Sized();
     State& s = *S();
     for (Tex* t : {&s.scene, &s.cover, &s.mask, &s.half[0], &s.half[1], &s.quarter[0], &s.quarter[1], &s.stormy, &s.kept, &s.view[0], &s.view[1], &s.profile}) Drop(t->r);
     Drop(s.depth), Drop(s.srv), Drop(s.rtv), Drop(s.dsv);

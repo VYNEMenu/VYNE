@@ -130,6 +130,7 @@ static void NoteTile(void* ctx) {
     const unsigned id = static_cast<unsigned>(a[1]);
     if (id == 0x6365BFD8u) wardhook::nailsOff.store(GetTickCount64());
     if (!id || !wardtabs::ShopItem(id)) return;
+    if (auto* const hair = wardhook::hairNote.load()) hair(id);
     if (wardhook::shopMale.load(std::memory_order_relaxed)) {
         static std::atomic<unsigned> last{0};
         if (last.exchange(id) != id && vicat::ItemSub(id) == 0x2610E645u) {
@@ -209,8 +210,12 @@ static int Fit(unsigned id) {
     }
     return k;
 }
+static void (*hairAdd)(unsigned id) = nullptr;
 static unsigned long long __fastcall AddHook(unsigned char store, void* rec, void* a, void* b) {
+    unsigned hid = 0;
+    if (store == 0 && hairAdd && vicat::QuietRead(&hid, reinterpret_cast<unsigned long long>(rec), 4)) hairAdd(hid); else hid = 0;
     const unsigned long long r = addOrig(store, rec, a, b);
+    if (hid) hairAdd(hid);
     if (store == 0 && n.load(std::memory_order_acquire) && man.load(std::memory_order_relaxed)) {
         unsigned id = 0;
         if (vicat::QuietRead(&id, reinterpret_cast<unsigned long long>(rec), 4) && Has(id)) Fit(id);
@@ -260,6 +265,7 @@ static void Install(unsigned char* b) {
     shvi::api()->log(ok ? "trainer: nails for Jason: ok" : "trainer: nails for Jason: FAILED (other game build)");
 }
 }
+#include "trainer_hairfit.inc"
 static void InsertHook(void* ctx) {
     NoteTile(ctx);
     g_insOrig(ctx);
@@ -357,6 +363,10 @@ static void TxUnlockInstall(unsigned char* base) {
 static void WornInstall(unsigned char* base) {
     TxUnlockInstall(base);
     nailfit::Install(base);
+    hairfit::Install(base);
+    nailfit::hairAdd = &hairfit::OnAdd;
+    wardhook::hairNote.store(&hairfit::Note);
+    wardhook::hairTick = &hairfit::Tick;
     wardhook::nailNote.store(&nailfit::Note);
     wardhook::kitParts = &KitPartsOf;
     wardhook::pedWearsKitOn = &PedWearsKitOn;

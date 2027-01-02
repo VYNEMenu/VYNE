@@ -14,6 +14,9 @@ Route Arrows - SpysyWeeb (MIT): the arrows on the road, in samples/trainer/route
 gta6-bodycam - arefloid (MIT): how the view and the weapon move in the bodycam
 rage.tools / vi-data - ragetools (rage.tools: MIT): lists of names
 Leonida - the list of hidden maps (hiddenmaps.dat)
+Leonida Outfitters / Wardrobe Studio - SirReborn: the NPC clothes, outfits, hair and tattoos, changed and used with
+  permission (own terms, see the clothes folder of the download); its archive loader after ViceHook and vicerpf -
+  Ethan Aldrich (MIT), in src/loader/clothes
 WebView2 - Microsoft; MinHook - Tsuda Kageyu; Dear ImGui - Omar Cornut; Zydis - zyantific
 
 IN THE WINDOWS DOWNLOAD, UNCHANGED

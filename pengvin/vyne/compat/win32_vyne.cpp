@@ -343,6 +343,10 @@ BOOL ScreenToClient(HWND, POINT *) {
     return 1;
 }
 
+BOOL ClientToScreen(HWND, POINT *) {
+    return 1;
+}
+
 // The scan code only goes on to GetKeyNameTextA and ToUnicode, which want the key itself.
 unsigned MapVirtualKeyW(unsigned vk, unsigned) {
     return vk;

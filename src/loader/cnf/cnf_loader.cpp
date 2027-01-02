@@ -88,6 +88,13 @@ void RunAll() {
         const std::wstring own = std::wstring(g_dir) + L"\\larp_runtime.dll", keys = bin + L"\\keyboard-mouse\\larp_runtime.dll", menu = bin + L"\\vyne\\VYNE\\shvi_core.dll";
         int found = 0;
         if (Exists(own)) Load(own), ++found; else if (Exists(keys)) Load(keys), ++found;
+        // the clothes the installer made from the player's own game: before the menu, and only when both parts are there
+        const std::wstring cl = bin + L"\\vyne\\VYNE\\clothes\\";
+        std::wstring game = g_exe; if (const auto c = game.find_last_of(L"\\/"); c != std::wstring::npos) game.resize(c);
+        if (Exists(cl + L"rpf\\common.rpf") && Exists(cl + L"rpf\\data.rpf") && Exists(cl + L"WardrobeStudioArchives.dll")) {
+            if (Exists(game + L"\\pack\\wardrobe000\\setup2.xml")) Load(cl + L"WardrobeStudioArchives.dll");
+            else Log("clothes: their pack is not in the game folder: left out");
+        }
         if (Exists(menu)) Load(menu), ++found;
         Log(found ? "done" : "nothing to load");
         return;

@@ -185,6 +185,7 @@ SHORT GetKeyState(int);
 BOOL GetCursorPos(POINT *);
 BOOL SetCursorPos(int, int);
 BOOL ScreenToClient(HWND, POINT *);
+BOOL ClientToScreen(HWND, POINT *);
 unsigned MapVirtualKeyW(unsigned, unsigned);
 int ToUnicode(unsigned, unsigned, const BYTE *, wchar_t *, int, unsigned);
 BOOL ReadProcessMemory(HANDLE, const void *, void *, size_t, size_t *);
